@@ -1,0 +1,31 @@
+.DS_Store
+.idea/
+.vscode/
+*.iml
+*.log
+
+# Java
+target/
+**/target/
+*.class
+.mvn/timing.properties
+
+# Node
+node_modules/
+dist/
+coverage/
+.pnpm-store/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.local
+.env.*.local
+secrets/
+
+# Local runtime data
+.data/
+.harness/
+
+# Generated API client (regenerated from contracts)
+packages/api-client/src/generated/

@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "java-microservices": {
+      "commit": "51aa571c25436e667618e27b8ac8c1d500d62aa2",
+      "computedHash": "eff988f752f293ac227d2523db6a76409c1eeb0b7724f1be6ce91d3ca9716379",
+      "skillPath": "skills/java-microservices/SKILL.md",
+      "source": "pluginagentmarketplace/custom-plugin-java",
+      "sourceType": "github"
+    },
+    "java-spring-boot": {
+      "commit": "51aa571c25436e667618e27b8ac8c1d500d62aa2",
+      "computedHash": "a78cd8bf5dd8d3845d99bbdd2d823e2ff6035cb206570da0bf542e7c1755830e",
+      "skillPath": "skills/java-spring-boot/SKILL.md",
+      "source": "pluginagentmarketplace/custom-plugin-java",
+      "sourceType": "github"
+    },
+    "java-testing": {
+      "commit": "51aa571c25436e667618e27b8ac8c1d500d62aa2",
+      "computedHash": "31ce264f7a224e230153080034692c4940e2ebe57febdf9b71e0a96cc9f47659",
+      "skillPath": "skills/java-testing/SKILL.md",
+      "source": "pluginagentmarketplace/custom-plugin-java",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,10 @@
+{
+  "name": "aerotally",
+  "private": true,
+  "packageManager": "pnpm@10.34.1",
+  "scripts": {
+    "contract:gen": "echo \"[M0] contract:gen — wire Orval/openapi-generator once contracts exist\" && exit 0",
+    "contract:check": "echo \"[M0] contract:check — wire Spectral + openapi-diff once contracts exist\" && exit 0",
+    "verify-fast": "./scripts/verify-fast.sh"
+  }
+}

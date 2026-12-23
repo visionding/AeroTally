@@ -1,0 +1,26 @@
+---
+name: ci
+
+"on":
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  skeleton:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Ensure PyYAML
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            python3 -m pip install --break-system-packages --user pyyaml
+          fi
+      - name: Repository skeleton checks
+        run: ./scripts/verify-fast.sh
+      - name: Hook smoke tests
+        run: ./scripts/hooks/test-hooks.sh
