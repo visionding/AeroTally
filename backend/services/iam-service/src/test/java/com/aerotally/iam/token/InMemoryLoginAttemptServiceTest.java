@@ -44,26 +44,38 @@ class InMemoryLoginAttemptServiceTest {
     }
 
     @Test
-    void ttlIsSetFromFirstFailureAndKeyIsEmailAndIpScoped() {
+    void ttlIsSetFromFirstFailureAndAccountIsLockedAcrossIps() {
         service.recordFailure("a@b.c", "1.1.1.1");
         clock.addAndGet(Duration.ofMinutes(10).toNanos());
         for (int i = 0; i < 4; i++) {
             service.recordFailure("a@b.c", "1.1.1.1");
         }
         assertThat(service.lockRemainingMinutes("a@b.c", "1.1.1.1")).contains(5L);
-        assertThat(service.lockRemainingMinutes("a@b.c", "2.2.2.2")).isEmpty();
+        assertThat(service.lockRemainingMinutes("a@b.c", "2.2.2.2")).contains(5L);
 
         clock.addAndGet(Duration.ofMinutes(5).toNanos());
         assertThat(service.lockRemainingMinutes("a@b.c", "1.1.1.1")).isEmpty();
+        assertThat(service.lockRemainingMinutes("a@b.c", "2.2.2.2")).isEmpty();
     }
 
     @Test
-    void clearRemovesCounter() {
+    void accountThresholdAppliesAcrossDifferentIps() {
+        for (int i = 0; i < 4; i++) {
+            service.recordFailure("a@b.c", "1.1.1.1");
+        }
+        service.recordFailure("a@b.c", "2.2.2.2");
+
+        assertThat(service.lockRemainingMinutes("a@b.c", "3.3.3.3")).contains(15L);
+    }
+
+    @Test
+    void clearRemovesBothCounters() {
         for (int i = 0; i < 5; i++) {
             service.recordFailure("a@b.c", "1.1.1.1");
         }
         service.clear("a@b.c", "1.1.1.1");
 
         assertThat(service.lockRemainingMinutes("a@b.c", "1.1.1.1")).isEmpty();
+        assertThat(service.lockRemainingMinutes("a@b.c", "2.2.2.2")).isEmpty();
     }
 }

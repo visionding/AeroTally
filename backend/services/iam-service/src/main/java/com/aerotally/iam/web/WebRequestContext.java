@@ -9,6 +9,8 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.util.Collection;
+
 final class WebRequestContext {
 
     private WebRequestContext() {
@@ -47,16 +49,32 @@ final class WebRequestContext {
         return token;
     }
 
-    static String clientIp() {
+    static String clientIp(Collection<String> trustedProxies) {
         HttpServletRequest request = currentRequest();
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            String first = forwarded.split(",")[0].trim();
-            if (!first.isEmpty()) {
-                return first;
+        String remote = request.getRemoteAddr();
+        remote = remote == null || remote.isBlank() ? null : remote.trim();
+        if (isTrustedProxy(remote, trustedProxies)) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                // The gateway overwrites X-Forwarded-For; take the last hop added by the trusted proxy.
+                String last = forwarded.substring(forwarded.lastIndexOf(',') + 1).trim();
+                if (!last.isEmpty()) {
+                    return last;
+                }
             }
         }
-        String remote = request.getRemoteAddr();
         return remote == null ? "unknown" : remote;
+    }
+
+    private static boolean isTrustedProxy(String remote, Collection<String> trustedProxies) {
+        if (remote == null || trustedProxies == null) {
+            return false;
+        }
+        for (String trusted : trustedProxies) {
+            if (trusted != null && remote.equalsIgnoreCase(trusted.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

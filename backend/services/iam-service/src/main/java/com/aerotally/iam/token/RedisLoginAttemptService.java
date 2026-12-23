@@ -8,10 +8,12 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
- * Login brute-force protection: per email+IP failure counter in Redis (5 failures → 15 min lock).
+ * Login brute-force protection with both per email+IP and per-account failure counters in Redis
+ * (5 failures → 15 min lock), so rotating IPs cannot bypass the account limit.
  * Redis outages fail open so that login availability is not tied to the cache (documented demo trade-off).
  */
 @Component
@@ -30,11 +32,19 @@ public class RedisLoginAttemptService implements LoginAttemptService {
 
     @Override
     public Optional<Long> lockRemainingMinutes(String email, String ip) {
+        Optional<Long> accountLock = remainingMinutes(accountKey(email));
+        if (accountLock.isPresent()) {
+            return accountLock;
+        }
+        return remainingMinutes(pairKey(email, ip));
+    }
+
+    private Optional<Long> remainingMinutes(String key) {
         try {
-            String raw = redis.opsForValue().get(key(email, ip));
+            String raw = redis.opsForValue().get(key);
             long failures = raw == null ? 0L : Long.parseLong(raw);
             if (isLockedOut(failures)) {
-                Long ttlSeconds = redis.getExpire(key(email, ip));
+                Long ttlSeconds = redis.getExpire(key);
                 if (ttlSeconds != null && ttlSeconds > 0) {
                     return Optional.of(Math.max(1, (ttlSeconds + 59) / 60));
                 }
@@ -49,8 +59,12 @@ public class RedisLoginAttemptService implements LoginAttemptService {
 
     @Override
     public void recordFailure(String email, String ip) {
+        increment(pairKey(email, ip));
+        increment(accountKey(email));
+    }
+
+    private void increment(String key) {
         try {
-            String key = key(email, ip);
             Long count = redis.opsForValue().increment(key);
             if (count != null && count == 1L) {
                 redis.expire(key, properties.getLoginLockTtl());
@@ -62,10 +76,12 @@ public class RedisLoginAttemptService implements LoginAttemptService {
 
     @Override
     public void clear(String email, String ip) {
-        try {
-            redis.delete(key(email, ip));
-        } catch (DataAccessException ex) {
-            log.warn("Login attempt counter cleanup unavailable: {}", ex.getMessage());
+        for (String key : List.of(pairKey(email, ip), accountKey(email))) {
+            try {
+                redis.delete(key);
+            } catch (DataAccessException ex) {
+                log.warn("Login attempt counter cleanup unavailable: {}", ex.getMessage());
+            }
         }
     }
 
@@ -73,7 +89,11 @@ public class RedisLoginAttemptService implements LoginAttemptService {
         return failures >= properties.getLoginMaxFailures();
     }
 
-    private String key(String email, String ip) {
+    private String pairKey(String email, String ip) {
         return "auth:login:fail:" + email + ":" + ip;
+    }
+
+    private String accountKey(String email) {
+        return "auth:login:fail:account:" + email;
     }
 }

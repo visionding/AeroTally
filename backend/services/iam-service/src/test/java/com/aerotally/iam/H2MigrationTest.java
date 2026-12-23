@@ -13,12 +13,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 class H2MigrationTest {
 
     @Test
+    void schemaOnlyMigrationLocationDoesNotSeedDemoAccounts() throws Exception {
+        String url = "jdbc:h2:mem:iam-schema-only-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;"
+                + "DB_CLOSE_DELAY=-1;DEFAULT_NULL_ORDERING=HIGH";
+        Flyway flyway = Flyway.configure()
+                .dataSource(url, "sa", "")
+                .locations("classpath:db/migration-h2")
+                .load();
+
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+
+        try (Connection connection = DriverManager.getConnection(url, "sa", "");
+             Statement statement = connection.createStatement();
+             ResultSet accounts = statement.executeQuery("SELECT COUNT(*) FROM user_account")) {
+            assertThat(accounts.next()).isTrue();
+            assertThat(accounts.getInt(1)).isZero();
+        }
+    }
+
+    @Test
     void memoryProfileMigrationsApplyAndSeedDemoAccounts() throws Exception {
         String url = "jdbc:h2:mem:iam-migration-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;"
                 + "DB_CLOSE_DELAY=-1;DEFAULT_NULL_ORDERING=HIGH";
         Flyway flyway = Flyway.configure()
                 .dataSource(url, "sa", "")
-                .locations("classpath:db/migration-h2")
+                .locations("classpath:db/migration-h2", "classpath:db/demo-migration-h2")
                 .load();
 
         assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);

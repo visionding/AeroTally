@@ -1,0 +1,6 @@
+# Demo-only profile for PostgreSQL: applies demo accounts and fixtures from db/demo-migration.
+# The default profile only runs schema migrations from db/migration and never seeds demo credentials.
+# Usage: SPRING_PROFILES_ACTIVE=demo make backend-up
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo-migration

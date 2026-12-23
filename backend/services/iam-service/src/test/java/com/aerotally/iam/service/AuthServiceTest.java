@@ -21,6 +21,7 @@ import com.aerotally.iam.token.RevocationStore;
 import com.aerotally.iam.token.SelectionTokenStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -94,6 +95,20 @@ class AuthServiceTest {
         assertThat(outcome.response().getMe().getTenant().getCode()).isEqualTo("demo");
         assertThat(outcome.response().getMe().getUser().getId()).isEqualTo("usr_2");
         verify(loginAttemptService).clear("admin@demo.aero", "1.2.3.4");
+    }
+
+    @Test
+    void unknownEmailStillPerformsPasswordComparisonAndRecordsFailure() {
+        when(userAccountMapper.selectOne(any())).thenReturn(null);
+        when(passwordEncoder.matches("bad", AuthService.DUMMY_BCRYPT_HASH)).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login("nobody@demo.aero", "bad", null, "1.2.3.4"))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).errorCode())
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+        verify(passwordEncoder).matches("bad", AuthService.DUMMY_BCRYPT_HASH);
+        verify(loginAttemptService).recordFailure("nobody@demo.aero", "1.2.3.4");
+        assertThat(new BCryptPasswordEncoder().matches("unused", AuthService.DUMMY_BCRYPT_HASH)).isFalse();
     }
 
     @Test

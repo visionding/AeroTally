@@ -3,6 +3,8 @@ package com.aerotally.iam.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 @ConfigurationProperties(prefix = "aerotally.auth")
 public class AuthProperties {
@@ -18,6 +20,7 @@ public class AuthProperties {
     private boolean revocationCheckEnabled = true;
     private int loginMaxFailures = 5;
     private Duration loginLockTtl = Duration.ofMinutes(15);
+    private List<String> trustedProxies = new ArrayList<>(List.of("127.0.0.1", "0:0:0:0:0:0:0:1", "::1"));
 
     public String getIssuer() {
         return issuer;
@@ -105,5 +108,13 @@ public class AuthProperties {
 
     public void setLoginLockTtl(Duration loginLockTtl) {
         this.loginLockTtl = loginLockTtl;
+    }
+
+    public List<String> getTrustedProxies() {
+        return trustedProxies;
+    }
+
+    public void setTrustedProxies(List<String> trustedProxies) {
+        this.trustedProxies = trustedProxies == null ? new ArrayList<>() : new ArrayList<>(trustedProxies);
     }
 }

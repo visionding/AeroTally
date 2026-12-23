@@ -82,15 +82,17 @@ make backend-down       # 停止后端服务
 
 ```bash
 make up                                   # 启动 local dependencies（首次初始化 4 个服务库）
-SPRING_PROFILES_ACTIVE=default make backend-up
+SPRING_PROFILES_ACTIVE=demo make backend-up   # 真实依赖 + 演示账号 seed（db/demo-migration）
 make down
 ```
 
 说明：
 
 - 前端默认启用 MSW（`VITE_MOCK=true`），不启动后端也能基于契约 Mock 开发；连接真实后端时设置 `VITE_MOCK=false`（Vite 将 `/api` 代理到 `http://localhost:8080`）。
-- `make backend-up` 默认启用 Spring `memory` profile：IAM 使用 H2 内存数据库（`db/migration-h2` + 同一套 demo seed），认证临时状态（吊销集合、租户选择令牌、登录失败计数）使用进程内实现，MQ 使用进程内发布器；无需启动 PostgreSQL / Redis / RocketMQ。
-- memory profile 仅适合单实例本地开发：H2 数据与内存状态随重启丢失并重新 seed；网关与 IAM 进程间不共享吊销集合，退出后的 access token 仍会在剩余 TTL（默认 15 分钟）内有效。生产/联调使用默认 profile（PostgreSQL + PostGIS / Redis / RocketMQ，保留 `db/migration` 与 JSONB 语义）。
+- `make backend-up` 默认启用 Spring `memory` profile：IAM 使用 H2 内存数据库（`db/migration-h2` schema + `db/demo-migration-h2` demo seed），认证临时状态（吊销集合、租户选择令牌、登录失败计数）使用进程内实现，MQ 使用进程内发布器；无需启动 PostgreSQL / Redis / RocketMQ。
+- memory profile 仅适合单实例本地开发：H2 数据与内存状态随重启丢失并重新 seed；网关与 IAM 进程间不共享吊销集合，退出后的 access token 仍会在剩余 TTL（默认 15 分钟）内有效。
+- 真实依赖下，`demo` profile 在 PostgreSQL 上追加 `db/demo-migration` 的演示账号与数据；默认 profile（不启用 `demo`）只执行 `db/migration` schema，不写入任何演示凭据，用于生产/联调（PostgreSQL + PostGIS / Redis / RocketMQ，保留 JSONB 语义）。
+- 登录限流同时按 email+IP 与账号（email）计数；IAM 仅信任 `aerotally.auth.trusted-proxies`（环境变量 `AUTH_TRUSTED_PROXIES`，默认本机回环地址）转发的 `X-Forwarded-For` 最后一跳，网关也会用实际对端地址覆盖客户端传入的转发头。
 - `make backend-up` 默认 `AUTH_COOKIE_SECURE=false` 以便本地 HTTP 调试；非本地环境请使用 HTTPS 并保持 `true`。
 - `admin` 与 `saas` 均支持登录、多租户选择（`multi@demo.aero`）、刷新会话与退出登录；健康检查见各服务 `GET /actuator/health`。
 - 默认 profile 下如本机 PostgreSQL/Redis 不在默认端口，可在执行 `make backend-up` 时传入 `POSTGRES_PORT=... REDIS_PORT=...`。

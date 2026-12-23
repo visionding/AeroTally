@@ -22,8 +22,9 @@ Java 21 · Spring Boot 3.3 · Maven multi-module · RocketMQ + PostgreSQL/PostGI
 make backend-up              # services on 8080-8084
 make backend-down
 
-# with real PostgreSQL/Redis/RocketMQ (after `make up`)
-SPRING_PROFILES_ACTIVE=default make backend-up
+# with real PostgreSQL/Redis/RocketMQ (after `make up`), including demo seed
+SPRING_PROFILES_ACTIVE=demo make backend-up
+# production-like schema only (no demo credentials): base profile / SPRING_PROFILES_ACTIVE=default
 ```
 
 Health: `GET http://localhost:808{0..4}/actuator/health`. Demo accounts are documented in the root `README.md`.

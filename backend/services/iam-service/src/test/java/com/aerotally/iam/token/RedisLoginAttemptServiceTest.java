@@ -51,14 +51,16 @@ class RedisLoginAttemptServiceTest {
     }
 
     @Test
-    void recordFailureSetsTtlOnlyOnFirstFailure() {
-        when(values.increment(anyString())).thenReturn(1L, 2L);
+    void recordFailureSetsTtlOnlyOnFirstFailureForBothScopes() {
+        when(values.increment(anyString())).thenReturn(1L, 1L, 2L, 2L);
 
         service.recordFailure("a@b.c", "1.1.1.1");
         service.recordFailure("a@b.c", "1.1.1.1");
 
         verify(redis).expire("auth:login:fail:a@b.c:1.1.1.1", Duration.ofMinutes(15));
+        verify(redis).expire("auth:login:fail:account:a@b.c", Duration.ofMinutes(15));
         verify(values, org.mockito.Mockito.times(2)).increment("auth:login:fail:a@b.c:1.1.1.1");
+        verify(values, org.mockito.Mockito.times(2)).increment("auth:login:fail:account:a@b.c");
     }
 
     @Test
@@ -72,11 +74,13 @@ class RedisLoginAttemptServiceTest {
         service.clear("a@b.c", "1.1.1.1");
 
         verify(redis).delete(eq("auth:login:fail:a@b.c:1.1.1.1"));
+        verify(redis).delete(eq("auth:login:fail:account:a@b.c"));
     }
 
     @Test
-    void clearDeletesCounter() {
+    void clearDeletesBothCounters() {
         service.clear("a@b.c", "1.1.1.1");
         verify(redis).delete("auth:login:fail:a@b.c:1.1.1.1");
+        verify(redis).delete("auth:login:fail:account:a@b.c");
     }
 }

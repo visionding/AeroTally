@@ -36,7 +36,7 @@ public class AuthController implements AuthApi {
     @Override
     public ResponseEntity<LoginResult> login(LoginRequest loginRequest) {
         AuthService.LoginOutcome outcome = authService.login(
-                loginRequest.getEmail(), loginRequest.getPassword(), loginRequest.getTenantCode(), WebRequestContext.clientIp());
+                loginRequest.getEmail(), loginRequest.getPassword(), loginRequest.getTenantCode(), WebRequestContext.clientIp(properties.getTrustedProxies()));
         HttpHeaders headers = new HttpHeaders();
         if (outcome.refreshToken() != null) {
             headers.add(HttpHeaders.SET_COOKIE, buildRefreshCookie(outcome.refreshToken()).toString());

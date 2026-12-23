@@ -68,6 +68,7 @@ aerotally:
     revocation-check-enabled: ${AUTH_REVOCATION_CHECK:true}
     login-max-failures: 5
     login-lock-ttl: 15m
+    trusted-proxies: "${AUTH_TRUSTED_PROXIES:127.0.0.1,0:0:0:0:0:0:0:1,::1}"
 
 management:
   endpoints:

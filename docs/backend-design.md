@@ -135,7 +135,7 @@ sequenceDiagram
 ### 2.4 注销、禁用与风控
 
 - **注销 / 吊销**：access 短 TTL 兜底；Redis 吊销集合 `auth:revoked:jti`（TTL = 剩余有效期），注销/强制下线写入 `jti`；用户禁用或改密时 `user_account.token_version++` 且删除全部 refresh，令牌内 `ver` 不符即拒。
-- **登录防爆破**：Redis 计数（email + IP 双维度，5 次失败锁 15 分钟，指数退避）；审计 `login.success` / `login.failure`。
+- **登录防爆破**：Redis 计数（email+IP 与账号 email 两个维度，5 次失败锁 15 分钟，指数退避）；客户端 IP 只取可信代理转发的 `X-Forwarded-For` 最后一跳，网关以实际对端地址覆盖该头；审计 `login.success` / `login.failure`。
 - **密码**：`DelegatingPasswordEncoder`（默认 BCrypt，可升级 Argon2）；注册/修改时做密码策略校验；日志中不打印口令/token。
 
 ### 2.5 API Key（P1，集成方调用）
@@ -226,7 +226,7 @@ flowchart LR
 
 - 单 PostgreSQL 16 实例（本地 Compose），四个库：`at_iam`、`at_navdata`、`at_aero`、`at_flightplan`；服务独占自己的库，**禁止跨库 JOIN、跨服务共享实体/表**。`at_aero` 内按子域分表：`weather_snapshot` / `sigmet`（气象）与 `notam`（通告），缓存与清理策略各自独立。
 - 连接：HikariCP（默认），每 pod 10–20 连接，总连接 < PG `max_connections`；批量写开 `reWriteBatchedInserts=true`；事务保持短小（建议 `default-timeout=5s`）。
-- 迁移：Flyway 脚本按服务放在 `backend/services/<svc>/src/main/resources/db/migration`；CI 校验 migration checksum；禁止运行时手工改表。
+- 迁移：Flyway schema 脚本按服务放在 `backend/services/<svc>/src/main/resources/db/migration`（生产默认只执行此目录，不 seed 演示凭据）；演示 seed 仅放在 `db/demo-migration`（真实依赖的 `demo` profile）与 `db/demo-migration-h2`（memory profile）。CI 校验 migration checksum；禁止运行时手工改表。
 
 ### 4.2 PostgreSQL 设计要点
 
@@ -251,7 +251,7 @@ flowchart LR
 | 幂等占位 | `idem:{tenantId}:{key}` | 24 h | `SET NX`，记录处理中/已完成 |
 | 配额计数 | `quota:{tenantId}:{yyyymm}:calc` | 月底 + 宽限 | Lua 原子 INCR + 超限判断 |
 | 限流令牌桶 | `rl:{scope}:{id}` | 按窗口 | 网关 `RequestRateLimiter` 的 Lua 脚本；服务内 Bucket4j 备选 |
-| 吊销/失败计数 | `auth:revoked:jti`、`auth:login:fail:{email}:{ip}` | 到期时间 | 见 §2.4 |
+| 吊销/失败计数 | `auth:revoked:jti`、`auth:login:fail:{email}:{ip}`、`auth:login:fail:account:{email}` | 到期时间 | 见 §2.4 |
 | 单飞锁（跨 pod） | `lock:calc:{calcKey}`、`lock:wx:{key}` | 10–30 s | Redisson |
 
 ### 4.4 本地缓存（Caffeine）

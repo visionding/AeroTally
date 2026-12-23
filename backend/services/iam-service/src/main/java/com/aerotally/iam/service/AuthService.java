@@ -45,6 +45,8 @@ public class AuthService {
 
     public static final String PLATFORM_ADMIN_ROLE = "PLATFORM_ADMIN";
     private static final String USER_ID_PREFIX = "usr";
+    // Valid BCrypt hash used only to equalize timing when the account is absent or has no password hash.
+    static final String DUMMY_BCRYPT_HASH = "$2a$10$1dmCWQ.I6Ev.sX4BmRRs9u8IKKovcxrEowsqHXw9zy2ha9Fl3nHL.";
     private static final String TENANT_ID_PREFIX = "tn";
     private static final String MEMBERSHIP_ID_PREFIX = "tm";
 
@@ -96,8 +98,10 @@ public class AuthService {
         }
 
         UserAccount user = findUserByEmail(email);
-        boolean matches = user != null && user.getPasswordHash() != null
-                && passwordEncoder.matches(password, user.getPasswordHash());
+        String passwordHash = user != null && user.getPasswordHash() != null
+                ? user.getPasswordHash() : DUMMY_BCRYPT_HASH;
+        boolean passwordMatches = passwordEncoder.matches(password, passwordHash);
+        boolean matches = user != null && user.getPasswordHash() != null && passwordMatches;
         if (!matches || !"ACTIVE".equals(user.getStatus())) {
             loginAttemptService.recordFailure(email, clientIp);
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS, "邮箱或密码错误");

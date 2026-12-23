@@ -118,7 +118,7 @@ if [ -x backend/mvnw ] && [ -f backend/pom.xml ] && [ ${#changed[@]} -gt 0 ]; th
       if grep -Eq '(Test|IT)\.java$' <<<"$be_changed"; then run_tests=1; fi
       if [ "$run_tests" = "1" ]; then
         note "backend tests: -pl $pl"
-        if ! (cd backend && ./mvnw -q -pl "$pl" test); then bad "backend tests ($pl)"; fi
+        if ! (cd backend && ./mvnw -q -pl "$pl" -am test); then bad "backend tests ($pl)"; fi
       fi
     fi
   fi
