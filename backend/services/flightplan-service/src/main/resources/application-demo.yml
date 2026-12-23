@@ -1,0 +1,4 @@
+# Real-dependency demo profile: PostgreSQL schema plus demo fleet seed.
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo-migration

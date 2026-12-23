@@ -8,5 +8,6 @@ public record AlternateResult(
         String name,
         BigDecimal distanceNm,
         boolean weatherOk,
-        BigDecimal score) {
+        BigDecimal score,
+        String reason) {
 }

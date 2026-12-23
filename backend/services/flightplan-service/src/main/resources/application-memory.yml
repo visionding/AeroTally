@@ -1,5 +1,12 @@
-# Local memory profile: no RocketMQ broker/nameserver; events go to the in-process MessagePublisher.
+# Local memory profile: H2 in-memory database, no RocketMQ broker/nameserver.
 spring:
+  datasource:
+    url: "jdbc:h2:mem:at_flightplan;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;DEFAULT_NULL_ORDERING=HIGH"
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    locations: classpath:db/migration-h2,classpath:db/demo-migration-h2
   autoconfigure:
     exclude:
       - org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration

@@ -366,7 +366,8 @@ public class FlightPlanCalculator {
                     candidate.airport().name(),
                     scale(candidate.distanceRaw(), DISTANCE_SCALE),
                     candidate.weatherOk(),
-                    scale(candidate.score(), SCORE_SCALE)));
+                    scale(candidate.score(), SCORE_SCALE),
+                    candidate.weatherOk() ? "天气可用，距离较近" : "天气不可用"));
         }
         return new AlternateSelection(selected, topThree);
     }
