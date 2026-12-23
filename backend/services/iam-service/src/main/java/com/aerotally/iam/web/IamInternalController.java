@@ -9,6 +9,8 @@ import com.aerotally.common.security.auth.SecurityUtils;
 import com.aerotally.iam.generated.api.IamInternalApi;
 import com.aerotally.iam.generated.model.QuotaConsumeRequest;
 import com.aerotally.iam.generated.model.QuotaConsumeResult;
+import com.aerotally.iam.generated.model.QuotaReleaseRequest;
+import com.aerotally.iam.generated.model.QuotaReleaseResult;
 import com.aerotally.iam.service.QuotaService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,7 +26,7 @@ public class IamInternalController implements IamInternalApi {
 
     @Override
     public ResponseEntity<QuotaConsumeResult> tryConsumeQuota(QuotaConsumeRequest request) {
-        requireSameTenant(request);
+        requireSameTenant(request == null ? null : request.getTenantId());
         QuotaConsumeResult body = new QuotaConsumeResult();
         body.setCode("OK");
         body.setMessage("success");
@@ -33,8 +35,19 @@ public class IamInternalController implements IamInternalApi {
         return ResponseEntity.ok(body);
     }
 
-    private void requireSameTenant(QuotaConsumeRequest request) {
-        if (request == null || request.getTenantId() == null) {
+    @Override
+    public ResponseEntity<QuotaReleaseResult> releaseQuota(QuotaReleaseRequest request) {
+        requireSameTenant(request == null ? null : request.getTenantId());
+        QuotaReleaseResult body = new QuotaReleaseResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(quotaService.release(request));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.ok(body);
+    }
+
+    private void requireSameTenant(String tenantPublicId) {
+        if (tenantPublicId == null) {
             return;
         }
         AuthUser user = SecurityUtils.currentUser()
@@ -44,7 +57,7 @@ public class IamInternalController implements IamInternalApi {
         }
         long requestedTenantId;
         try {
-            requestedTenantId = PublicId.decode("tn", request.getTenantId());
+            requestedTenantId = PublicId.decode("tn", tenantPublicId);
         } catch (IllegalArgumentException ex) {
             return;
         }
