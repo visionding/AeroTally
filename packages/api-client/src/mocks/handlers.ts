@@ -14,6 +14,31 @@ import type {
   TenantRef,
   UserSummary,
 } from '../generated/model';
+import type {
+  CalculationResultView,
+  CreateFlightPlanRequest,
+  FlightPlanDetail,
+  FlightPlanInput,
+  FlightPlanListItem,
+  PlanVersionDetail,
+  PlanVersionSummary,
+  UpdateFlightPlanRequest,
+} from '../generated/flightplan-model';
+import type {
+  AirportDetail,
+  AirportSummary,
+} from '../generated/navdata-model';
+import {
+  MOCK_AIRCRAFT_TYPES,
+  MOCK_AIRPORTS,
+  MOCK_FUEL_POLICIES,
+  MOCK_NAVDATA_CYCLE,
+} from './navdata-fixtures';
+import {
+  buildMockCalculation,
+  validatePlanInput,
+  type MockValidationIssue,
+} from './mock-calculation';
 
 interface DemoMembership {
   membershipId: string;
@@ -38,15 +63,58 @@ const accounts = demoData.accounts as DemoAccount[];
 const TRACE_ID = 'mock-trace-id-0001';
 const SELECTION_TOKEN = 'mock-selection-token:usr_5';
 
+const REFRESH_STORAGE_KEY = 'aerotally.mock.refresh';
+
 let refreshAccount: DemoAccount | null = null;
 let refreshMembershipId: string | null = null;
+
+function readStoredRefresh(): { email: string; membershipId: string | null } | null {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(REFRESH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { email?: unknown; membershipId?: unknown };
+    if (typeof parsed.email !== 'string') return null;
+    return {
+      email: parsed.email,
+      membershipId: typeof parsed.membershipId === 'string' ? parsed.membershipId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function restoreRefresh(): void {
+  const stored = readStoredRefresh();
+  if (!stored) return;
+  const account = accounts.find((item) => item.email === stored.email);
+  if (!account) return;
+  refreshAccount = account;
+  refreshMembershipId = stored.membershipId;
+}
+
+function clearRefresh(): void {
+  refreshAccount = null;
+  refreshMembershipId = null;
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+  } catch {
+    // ignore storage failures (private mode etc.)
+  }
+}
 
 function ok<T>(data: T): { code: string; message: string; data: T; traceId: string } {
   return { code: 'OK', message: 'success', data, traceId: TRACE_ID };
 }
 
-function error(status: number, code: string, message: string) {
-  const body: ErrorResponse = { code, message, details: [], traceId: TRACE_ID };
+function error(
+  status: number,
+  code: string,
+  message: string,
+  details: ErrorResponse['details'] = [],
+) {
+  const body: ErrorResponse = { code, message, details, traceId: TRACE_ID };
   return HttpResponse.json(body, { status });
 }
 
@@ -77,6 +145,15 @@ function sessionResult(session: AuthSession): AuthSessionResult {
 function rememberRefresh(account: DemoAccount, membership?: DemoMembership): void {
   refreshAccount = account;
   refreshMembershipId = membership?.membershipId ?? null;
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(
+      REFRESH_STORAGE_KEY,
+      JSON.stringify({ email: account.email, membershipId: refreshMembershipId }),
+    );
+  } catch {
+    // ignore storage failures (private mode etc.)
+  }
 }
 
 function findByAccessToken(
@@ -96,6 +173,552 @@ function bearer(request: Request): string | null {
   const header = request.headers.get('Authorization');
   if (!header?.startsWith('Bearer ')) return null;
   return header.slice('Bearer '.length);
+}
+
+interface MockActor {
+  me: MeResponse;
+  tenantCode: string;
+  userId: string;
+}
+
+function isActor(value: MockActor | ReturnType<typeof error>): value is MockActor {
+  return !(value instanceof Response);
+}
+
+function authenticate(
+  request: Request,
+  permission?: string,
+): MockActor | ReturnType<typeof error> {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  const tenantCode = me.tenant?.code ?? '';
+  if (!tenantCode) {
+    return error(403, 'FORBIDDEN', '请先选择租户');
+  }
+  if (permission && !me.permissions.includes(permission)) {
+    return error(403, 'FORBIDDEN', `缺少 ${permission} 权限`);
+  }
+  return { me, tenantCode, userId: me.user.id };
+}
+
+function validationError(issues: MockValidationIssue[]) {
+  return error(
+    400,
+    'VALIDATION_ERROR',
+    '请求参数校验失败',
+    issues.map((issue) => ({ field: issue.field, message: issue.message })),
+  );
+}
+
+function normalizeInput(input: FlightPlanInput): FlightPlanInput {
+  const next: FlightPlanInput = {
+    ...input,
+    origin: (input.origin ?? '').trim().toUpperCase(),
+    destination: (input.destination ?? '').trim().toUpperCase(),
+    routeMode: input.routeMode ?? 'AIRWAY',
+    aircraftType: (input.aircraftType ?? '').trim(),
+    fuelPolicyId: (input.fuelPolicyId ?? '').trim(),
+  };
+  if (input.routeMode === 'AIRWAY') {
+    next.routeText = (input.routeText ?? '').trim().toUpperCase();
+  } else {
+    delete next.routeText;
+  }
+  const registration = input.registration?.trim().toUpperCase();
+  if (registration) next.registration = registration;
+  else delete next.registration;
+  const alternate = input.alternateIcao?.trim().toUpperCase();
+  if (alternate) next.alternateIcao = alternate;
+  else delete next.alternateIcao;
+  return next;
+}
+
+function hashValue(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+type StoredVersion = PlanVersionDetail;
+
+interface StoredPlan {
+  id: string;
+  planNo: string;
+  tenantCode: string;
+  status: 'DRAFT' | 'CALCULATED' | 'ARCHIVED';
+  version: number;
+  input: FlightPlanInput;
+  result: CalculationResultView | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: StoredVersion[];
+  deleted?: boolean;
+}
+
+const mockPlans: StoredPlan[] = [];
+const idempotencyLedger = new Map<string, { hash: string; response: FlightPlanDetail }>();
+let mockPlanCounter = 0;
+
+function nextPlanId(): string {
+  mockPlanCounter += 1;
+  return `fp_${mockPlanCounter}`;
+}
+
+function newPlanNo(now: Date): string {
+  const date = now.toISOString().slice(0, 10).replace(/-/g, '');
+  mockPlanCounter += 1;
+  const suffix = `${mockPlanCounter.toString(16)}${Math.floor(Math.random() * 0xfffff)
+    .toString(16)
+    .padStart(5, '0')}`
+    .toUpperCase()
+    .padStart(6, '0')
+    .slice(-6);
+  return `FP-${date}-${suffix}`;
+}
+
+function toListItem(plan: StoredPlan): FlightPlanListItem {
+  return {
+    id: plan.id,
+    planNo: plan.planNo,
+    origin: plan.input.origin,
+    destination: plan.input.destination,
+    aircraftType: plan.input.aircraftType,
+    registration: plan.input.registration ?? null,
+    etdUtc: plan.input.etdUtc,
+    status: plan.status,
+    version: plan.version,
+    createdBy: plan.createdBy,
+    createdAt: plan.createdAt,
+  };
+}
+
+function toDetail(plan: StoredPlan): FlightPlanDetail {
+  return {
+    id: plan.id,
+    planNo: plan.planNo,
+    status: plan.status,
+    version: plan.version,
+    input: plan.input,
+    result: plan.result,
+    createdBy: plan.createdBy,
+    createdAt: plan.createdAt,
+    updatedAt: plan.updatedAt,
+  };
+}
+
+function toVersionSummary(version: StoredVersion): PlanVersionSummary {
+  return {
+    version: version.version,
+    calculatedAt: version.calculatedAt,
+    triggeredBy: version.triggeredBy,
+    triggerAction: version.triggerAction,
+    navdataCycle: version.navdataCycle,
+    weatherSnapshotAt: version.weatherSnapshotAt,
+  };
+}
+
+function findPlan(tenantCode: string, id: string): StoredPlan | undefined {
+  return mockPlans.find(
+    (plan) => plan.tenantCode === tenantCode && plan.id === id && !plan.deleted,
+  );
+}
+
+function readIdempotencyKey(
+  request: Request,
+): { key: string | null } | { response: ReturnType<typeof error> } {
+  const raw = request.headers.get('Idempotency-Key');
+  const key = raw?.trim() ?? '';
+  if (!key) return { key: null };
+  if (key.length > 128) {
+    return {
+      response: error(400, 'VALIDATION_ERROR', 'Idempotency-Key 最长为 128 字符', [
+        { field: 'Idempotency-Key', message: 'Idempotency-Key 最长为 128 字符' },
+      ]),
+    };
+  }
+  return { key };
+}
+
+function seedPlan(seed: {
+  suffix: string;
+  status: StoredPlan['status'];
+  version: number;
+  input: FlightPlanInput;
+  createdBy: string;
+  createdHoursAgo: number;
+}): void {
+  const input = normalizeInput(seed.input);
+  const createdMs = Date.now() - seed.createdHoursAgo * 60 * 60 * 1000;
+  const createdAt = new Date(createdMs).toISOString();
+  const versions: StoredVersion[] = [];
+  let result: CalculationResultView | null = null;
+  if (seed.status !== 'DRAFT') {
+    for (let versionNumber = 1; versionNumber <= seed.version; versionNumber += 1) {
+      const calculatedAt = new Date(createdMs + versionNumber * 20 * 60 * 1000).toISOString();
+      const calc = buildMockCalculation(input, {
+        version: versionNumber,
+        calculatedAt,
+        weatherSnapshotAt: calculatedAt,
+      });
+      if (!calc) continue;
+      versions.push({
+        version: versionNumber,
+        calculatedAt,
+        triggeredBy: seed.createdBy,
+        triggerAction: versionNumber === 1 ? 'CREATE' : 'RECALCULATE',
+        navdataCycle: MOCK_NAVDATA_CYCLE.airacCode,
+        weatherSnapshotAt: calculatedAt,
+        input,
+        result: calc,
+      });
+      result = calc;
+    }
+  }
+  const updatedAt = versions.length > 0 ? versions[versions.length - 1].calculatedAt : createdAt;
+  mockPlanCounter += 1;
+  mockPlans.push({
+    id: `fp_seed_${mockPlanCounter}`,
+    planNo: `FP-${createdAt.slice(0, 10).replace(/-/g, '')}-${seed.suffix}`,
+    tenantCode: 'demo',
+    status: seed.status,
+    version: seed.status === 'DRAFT' ? 0 : versions.length || seed.version,
+    input,
+    result,
+    createdBy: seed.createdBy,
+    createdAt,
+    updatedAt,
+    versions,
+  });
+}
+
+function etdOffset(hoursFromNow: number): string {
+  return new Date(Date.now() + hoursFromNow * 60 * 60 * 1000).toISOString();
+}
+
+seedPlan({
+  suffix: 'A1B2C3',
+  status: 'CALCULATED',
+  version: 2,
+  createdBy: 'usr_2',
+  createdHoursAgo: 18,
+  input: {
+    origin: 'ZSPD',
+    destination: 'ZBAA',
+    etdUtc: etdOffset(20),
+    routeMode: 'AIRWAY',
+    routeText: 'ZSPD A593 PUD ZBAA',
+    aircraftType: 'A320',
+    registration: 'B-1001',
+    payloadKg: 12000,
+    costIndex: 30,
+    cruiseAltitudeFt: 33000,
+    fuelPolicyId: 'standard-jet',
+    extraFuelKg: 0,
+    alternateIcao: 'ZBTJ',
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'B2C3D4',
+  status: 'CALCULATED',
+  version: 1,
+  createdBy: 'usr_3',
+  createdHoursAgo: 30,
+  input: {
+    origin: 'ZGGG',
+    destination: 'ZBAD',
+    etdUtc: etdOffset(40),
+    routeMode: 'AIRWAY',
+    routeText: 'ZGGG A461 BEMTA ZBAD',
+    aircraftType: 'B738',
+    registration: 'B-2002',
+    payloadKg: 14000,
+    costIndex: 25,
+    cruiseAltitudeFt: 35000,
+    fuelPolicyId: 'standard-jet',
+    extraFuelKg: 0,
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'C3D4E5',
+  status: 'CALCULATED',
+  version: 1,
+  createdBy: 'usr_2',
+  createdHoursAgo: 6,
+  input: {
+    origin: 'ZUUU',
+    destination: 'ZSPD',
+    etdUtc: etdOffset(12),
+    routeMode: 'AIRWAY',
+    routeText: 'ZUUU B213 WHA ZSPD',
+    aircraftType: 'A359',
+    registration: 'B-3001',
+    payloadKg: 30000,
+    costIndex: 35,
+    cruiseAltitudeFt: 35000,
+    fuelPolicyId: 'conservative',
+    extraFuelKg: 500,
+    alternateIcao: 'ZSHC',
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'D4E5F6',
+  status: 'DRAFT',
+  version: 0,
+  createdBy: 'usr_3',
+  createdHoursAgo: 4,
+  input: {
+    origin: 'ZSPD',
+    destination: 'ZGSZ',
+    etdUtc: etdOffset(26),
+    routeMode: 'AIRWAY',
+    routeText: 'ZSPD A599 JTN ZGSZ',
+    aircraftType: 'C919',
+    payloadKg: 8000,
+    costIndex: 30,
+    cruiseAltitudeFt: 31000,
+    fuelPolicyId: 'standard-jet',
+    extraFuelKg: 0,
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'E5F6A7',
+  status: 'DRAFT',
+  version: 0,
+  createdBy: 'usr_2',
+  createdHoursAgo: 2,
+  input: {
+    origin: 'ZBAA',
+    destination: 'ZSPD',
+    etdUtc: etdOffset(8),
+    routeMode: 'AIRWAY',
+    routeText: 'ZBAA A593 PUD ZSPD',
+    aircraftType: 'B738',
+    registration: 'B-1002',
+    payloadKg: 15000,
+    costIndex: 30,
+    cruiseAltitudeFt: 33000,
+    fuelPolicyId: 'short-haul',
+    extraFuelKg: 0,
+    alternateIcao: 'ZSNJ',
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'F6A7B8',
+  status: 'ARCHIVED',
+  version: 1,
+  createdBy: 'usr_2',
+  createdHoursAgo: 120,
+  input: {
+    origin: 'ZSHC',
+    destination: 'ZGGG',
+    etdUtc: etdOffset(-72),
+    routeMode: 'AIRWAY',
+    routeText: 'ZSHC A599 GYA ZGGG',
+    aircraftType: 'A320',
+    registration: 'B-1001',
+    payloadKg: 11000,
+    costIndex: 30,
+    cruiseAltitudeFt: 33000,
+    fuelPolicyId: 'standard-jet',
+    extraFuelKg: 0,
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'A7B8C9',
+  status: 'CALCULATED',
+  version: 1,
+  createdBy: 'usr_3',
+  createdHoursAgo: 12,
+  input: {
+    origin: 'ZLXY',
+    destination: 'ZSPD',
+    etdUtc: etdOffset(28),
+    routeMode: 'AIRWAY',
+    routeText: 'ZLXY A461 WHA ZSPD',
+    aircraftType: 'B738',
+    registration: 'B-2002',
+    payloadKg: 13000,
+    costIndex: 30,
+    cruiseAltitudeFt: 35000,
+    fuelPolicyId: 'standard-jet',
+    extraFuelKg: 0,
+    alternateIcao: 'ZSNJ',
+    alternateRadiusNm: 200,
+  },
+});
+seedPlan({
+  suffix: 'B8C9D0',
+  status: 'CALCULATED',
+  version: 1,
+  createdBy: 'usr_2',
+  createdHoursAgo: 48,
+  input: {
+    origin: 'ZPPP',
+    destination: 'ZGGG',
+    etdUtc: etdOffset(50),
+    routeMode: 'GREAT_CIRCLE',
+    aircraftType: 'A359',
+    registration: 'B-3001',
+    payloadKg: 28000,
+    costIndex: 40,
+    cruiseAltitudeFt: 37000,
+    fuelPolicyId: 'conservative',
+    extraFuelKg: 0,
+    alternateRadiusNm: 200,
+  },
+});
+
+function toAirportSummary(airport: AirportDetail): AirportSummary {
+  return {
+    icao: airport.icao,
+    ...(airport.iata ? { iata: airport.iata } : {}),
+    name: airport.name,
+    city: airport.city,
+    country: airport.country,
+    lat: airport.lat,
+    lon: airport.lon,
+    elevationFt: airport.elevationFt,
+    ...(airport.tz ? { tz: airport.tz } : {}),
+    ...(airport.status ? { status: airport.status } : {}),
+  };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildOfpHtml(plan: StoredPlan, snapshot: StoredVersion): string {
+  const input = snapshot.input;
+  const result = snapshot.result;
+  const legs = result.legs
+    .map(
+      (leg) =>
+        `<tr><td>${leg.seq}</td><td>${escapeHtml(leg.from)}</td><td>${escapeHtml(
+          leg.to,
+        )}</td><td>${escapeHtml(leg.airway ?? 'DCT')}</td><td>${leg.distanceNm.toFixed(
+          1,
+        )}</td><td>${leg.timeMin.toFixed(1)}</td><td>${Math.round(leg.fuelKg)}</td><td>${Math.round(
+          leg.altitudeFt,
+        )}</td></tr>`,
+    )
+    .join('');
+  const warnings = result.warnings
+    .map(
+      (warning) =>
+        `<li><strong>${escapeHtml(warning.code)}</strong> [${escapeHtml(
+          warning.severity,
+        )}] ${escapeHtml(warning.message)}</li>`,
+    )
+    .join('');
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>OFP ${escapeHtml(plan.planNo)} v${snapshot.version}</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;margin:32px;color:#0B1220;}
+h1{font-size:22px;margin:0 0 4px;}h2{font-size:15px;margin:24px 0 8px;border-bottom:1px solid #d9dee8;padding-bottom:4px;}
+.meta{color:#475569;font-size:12px;line-height:1.7;}.demo{margin:16px 0;padding:10px 12px;border:1px solid #F59E0B;background:#FFFBEB;border-radius:6px;font-size:12px;}
+table{border-collapse:collapse;width:100%;font-size:12px;}th,td{border:1px solid #d9dee8;padding:6px 8px;text-align:left;}th{background:#F1F5F9;}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 20px;font-size:12px;}
+</style>
+</head>
+<body>
+<h1>计算机飞行计划 OFP · ${escapeHtml(plan.planNo)}</h1>
+<div class="meta">版本 v${snapshot.version} · 状态 ${plan.status} · 触发动作 ${snapshot.triggerAction} · 计算时间 ${escapeHtml(
+    snapshot.calculatedAt,
+  )}<br/>AIRAC ${escapeHtml(snapshot.navdataCycle)} · 天气快照 ${escapeHtml(
+    snapshot.weatherSnapshotAt,
+  )} · 计划创建人 ${escapeHtml(plan.createdBy)}</div>
+<div class="demo"><strong>DEMO_DATA_NOT_FOR_DISPATCH</strong> · 演示数据，不作为实际飞行或签派依据。</div>
+<h2>计划输入</h2>
+<div class="grid">
+<div>航线：${escapeHtml(input.origin)} → ${escapeHtml(input.destination)}</div>
+<div>机型 / 机号：${escapeHtml(input.aircraftType)} / ${escapeHtml(input.registration ?? '—')}</div>
+<div>ETD（UTC）：${escapeHtml(input.etdUtc)}</div>
+<div>航路模式：${escapeHtml(input.routeMode)}</div>
+<div>航路：${escapeHtml(input.routeText ?? '大圆直飞')}</div>
+<div>业载：${Math.round(input.payloadKg).toLocaleString('en-US')} kg</div>
+<div>成本指数：${input.costIndex}</div>
+<div>巡航高度：${Math.round(input.cruiseAltitudeFt).toLocaleString('en-US')} ft</div>
+<div>燃油政策：${escapeHtml(input.fuelPolicyId)}</div>
+<div>额外油量：${Math.round(input.extraFuelKg ?? 0).toLocaleString('en-US')} kg</div>
+<div>备降：${escapeHtml(input.alternateIcao ?? '自动推荐')}（半径 ${input.alternateRadiusNm ?? 200} NM）</div>
+</div>
+<h2>摘要</h2>
+<div class="grid">
+<div>总距离：${result.summary.distanceNm.toFixed(1)} NM</div>
+<div>空中时间：${result.summary.flightTimeMin.toFixed(1)} min</div>
+<div>Block 时间：${result.summary.blockTimeMin.toFixed(1)} min</div>
+<div>起飞油量：${result.summary.takeoffFuelKg.toLocaleString('en-US')} kg</div>
+<div>着陆剩余油量：${result.summary.landingFuelKg.toLocaleString('en-US')} kg</div>
+<div>起飞重量：${result.weight.towKg.toLocaleString('en-US')} kg</div>
+</div>
+<h2>航路分段</h2>
+<table><thead><tr><th>#</th><th>起点</th><th>终点</th><th>航路</th><th>距离 (NM)</th><th>时间 (min)</th><th>油耗 (kg)</th><th>高度 (ft)</th></tr></thead><tbody>${legs}</tbody></table>
+<h2>燃油与重量</h2>
+<div class="grid">
+<div>滑行油：${result.fuel.taxiKg} kg</div>
+<div>航程油：${result.fuel.tripKg} kg</div>
+<div>应急油：${result.fuel.contingencyKg} kg</div>
+<div>备降油：${result.fuel.alternateKg} kg</div>
+<div>最终储备：${result.fuel.finalReserveKg} kg</div>
+<div>额外油：${result.fuel.extraKg} kg</div>
+<div>ZFW：${result.weight.zfwKg.toLocaleString('en-US')} kg（MZFW ${result.weight.mzfwKg.toLocaleString('en-US')} kg）</div>
+<div>TOW：${result.weight.towKg.toLocaleString('en-US')} kg（MTOW ${result.weight.mtowKg.toLocaleString('en-US')} kg）</div>
+<div>LW：${result.weight.lwKg.toLocaleString('en-US')} kg（MLW ${result.weight.mlwKg.toLocaleString('en-US')} kg）</div>
+<div>重心：${result.weight.cgStatus === 'NOT_COMPUTED' ? '未计算' : result.weight.cgStatus}</div>
+<div>限制因素：${escapeHtml(result.weight.limitingFactor ?? '—')}</div>
+<div>限制检查：${result.weight.limitsOk ? '通过' : '存在超限'}</div>
+</div>
+<h2>告警</h2>
+<ul class="meta">${warnings}</ul>
+</body>
+</html>`;
+}
+
+function buildMinimalPdf(lines: string[]): Blob {
+  const ascii = lines.map((line) => line.replace(/[^\x20-\x7E]/g, '?'));
+  const content = `BT /F1 10 Tf 40 790 Td 14 TL ${ascii
+    .map((line) => `(${line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')}) Tj T*`)
+    .join(' ')} ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new Blob([pdf], { type: 'application/pdf' });
 }
 
 export const handlers = [
@@ -168,6 +791,7 @@ export const handlers = [
   }),
 
   http.post('*/api/v1/auth/refresh', ({ request }) => {
+    if (!refreshAccount) restoreRefresh();
     if (!refreshAccount) {
       return error(401, 'UNAUTHORIZED', '登录已失效，请重新登录');
     }
@@ -186,8 +810,7 @@ export const handlers = [
   }),
 
   http.post('*/api/v1/auth/logout', () => {
-    refreshAccount = null;
-    refreshMembershipId = null;
+    clearRefresh();
     return HttpResponse.json<MessageResult>(ok({ message: '已退出登录' }));
   }),
 
@@ -197,5 +820,403 @@ export const handlers = [
       return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
     }
     return HttpResponse.json<MeResult>(ok(meFor(found.account, found.membership)));
+  }),
+
+  http.get('*/api/v1/navdata/cycle', ({ request }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json(ok(MOCK_NAVDATA_CYCLE));
+  }),
+
+  http.get('*/api/v1/airports', ({ request }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
+    const size = Number.parseInt(url.searchParams.get('size') ?? '20', 10);
+    if (!Number.isInteger(page) || page < 1) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'page', message: 'page 必须为大于等于 1 的整数' },
+      ]);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'size', message: 'size 必须为 1–100 的整数' },
+      ]);
+    }
+    const q = (url.searchParams.get('q') ?? '').trim().toUpperCase();
+    const filtered = MOCK_AIRPORTS.filter((airport) => {
+      if (!q) return true;
+      return [airport.icao, airport.iata ?? '', airport.name, airport.city]
+        .map((value) => value.toUpperCase())
+        .some((value) => value.includes(q));
+    });
+    const total = filtered.length;
+    const start = (page - 1) * size;
+    const items = filtered.slice(start, start + size).map(toAirportSummary);
+    return HttpResponse.json(ok({ items, page, size, total }));
+  }),
+
+  http.get('*/api/v1/airports/:icao', ({ request, params }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    const icao = String(params.icao ?? '').toUpperCase();
+    const airport = MOCK_AIRPORTS.find((item) => item.icao === icao);
+    if (!airport) {
+      return error(404, 'NOT_FOUND', '机场不存在');
+    }
+    return HttpResponse.json(ok(airport));
+  }),
+
+  http.get('*/api/v1/aircraft-types', ({ request }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json(ok({ items: MOCK_AIRCRAFT_TYPES }));
+  }),
+
+  http.get('*/api/v1/fuel-policies', ({ request }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json(ok({ items: MOCK_FUEL_POLICIES }));
+  }),
+
+  http.post('*/api/v1/flight-plans/calculate', async ({ request }) => {
+    const auth = authenticate(request, 'flightplan:create');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as { input?: FlightPlanInput } | null;
+    if (!body?.input) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'input', message: '缺少 input' },
+      ]);
+    }
+    const input = normalizeInput(body.input);
+    const invalid = validatePlanInput(input);
+    if (invalid.length > 0) return validationError(invalid);
+    const now = new Date().toISOString();
+    const result = buildMockCalculation(input, {
+      version: null,
+      calculatedAt: now,
+      weatherSnapshotAt: now,
+    });
+    if (!result) {
+      return error(500, 'INTERNAL_ERROR', '计算失败');
+    }
+    return HttpResponse.json(ok({ input, result }));
+  }),
+
+  http.post('*/api/v1/flight-plans', async ({ request }) => {
+    const auth = authenticate(request, 'flightplan:create');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as CreateFlightPlanRequest | null;
+    if (!body?.input) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'input', message: '缺少 input' },
+      ]);
+    }
+    const input = normalizeInput(body.input);
+    const invalid = validatePlanInput(input);
+    if (invalid.length > 0) return validationError(invalid);
+    const keyResult = readIdempotencyKey(request);
+    if ('response' in keyResult) return keyResult.response;
+    const key = keyResult.key;
+    const shouldCalculate = body.draft !== true && body.calculate !== false;
+    const requestHash = hashValue(
+      JSON.stringify({ input, draft: !shouldCalculate, calculate: shouldCalculate }),
+    );
+    const ledgerKey = key ? `${auth.tenantCode}:CREATE:${key}` : null;
+    if (ledgerKey) {
+      const existing = idempotencyLedger.get(ledgerKey);
+      if (existing) {
+        if (existing.hash !== requestHash) {
+          return error(409, 'CONFLICT', '幂等键已被使用且请求内容不一致');
+        }
+        return HttpResponse.json(ok(existing.response));
+      }
+    }
+
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const plan: StoredPlan = {
+      id: nextPlanId(),
+      planNo: newPlanNo(nowDate),
+      tenantCode: auth.tenantCode,
+      status: shouldCalculate ? 'CALCULATED' : 'DRAFT',
+      version: shouldCalculate ? 1 : 0,
+      input,
+      result: null,
+      createdBy: auth.userId,
+      createdAt: now,
+      updatedAt: now,
+      versions: [],
+    };
+    if (shouldCalculate) {
+      const result = buildMockCalculation(input, {
+        version: 1,
+        calculatedAt: now,
+        weatherSnapshotAt: now,
+      });
+      if (!result) return error(500, 'INTERNAL_ERROR', '计算失败');
+      plan.result = result;
+      plan.versions.push({
+        version: 1,
+        calculatedAt: now,
+        triggeredBy: auth.userId,
+        triggerAction: 'CREATE',
+        navdataCycle: MOCK_NAVDATA_CYCLE.airacCode,
+        weatherSnapshotAt: now,
+        input,
+        result,
+      });
+    }
+    mockPlans.push(plan);
+    const detail = toDetail(plan);
+    if (ledgerKey) {
+      idempotencyLedger.set(ledgerKey, {
+        hash: requestHash,
+        response: JSON.parse(JSON.stringify(detail)) as FlightPlanDetail,
+      });
+    }
+    return HttpResponse.json(ok(detail));
+  }),
+
+  http.get('*/api/v1/flight-plans', ({ request }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
+    const size = Number.parseInt(url.searchParams.get('size') ?? '20', 10);
+    if (!Number.isInteger(page) || page < 1 || page > 10000) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'page', message: 'page 必须为 1–10000 的整数' },
+      ]);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'size', message: 'size 必须为 1–100 的整数' },
+      ]);
+    }
+    const status = url.searchParams.get('status') ?? 'ALL';
+    if (!['ALL', 'DRAFT', 'CALCULATED', 'ARCHIVED'].includes(status)) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'status', message: 'status 取值不合法' },
+      ]);
+    }
+    const sort = url.searchParams.get('sort') ?? 'createdAtDesc';
+    if (sort !== 'createdAtDesc' && sort !== 'etdAsc') {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'sort', message: 'sort 取值不合法' },
+      ]);
+    }
+    const q = (url.searchParams.get('q') ?? '').trim().toUpperCase();
+    const from = url.searchParams.get('from') ?? '';
+    const to = url.searchParams.get('to') ?? '';
+
+    const filtered = mockPlans.filter((plan) => {
+      if (plan.tenantCode !== auth.tenantCode || plan.deleted) return false;
+      if (status !== 'ALL' && plan.status !== status) return false;
+      const createdDate = plan.createdAt.slice(0, 10);
+      if (from && createdDate < from) return false;
+      if (to && createdDate > to) return false;
+      if (q) {
+        const haystack =
+          `${plan.planNo} ${plan.input.origin} ${plan.input.destination} ${plan.input.origin}${plan.input.destination}`.toUpperCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+    filtered.sort((a, b) => {
+      if (sort === 'etdAsc') return a.input.etdUtc.localeCompare(b.input.etdUtc);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+    const total = filtered.length;
+    const start = (page - 1) * size;
+    const items = filtered.slice(start, start + size).map(toListItem);
+    return HttpResponse.json(ok({ items, page, size, total }));
+  }),
+
+  http.get('*/api/v1/flight-plans/:id', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    return HttpResponse.json(ok(toDetail(plan)));
+  }),
+
+  http.patch('*/api/v1/flight-plans/:id', async ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:update');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    if (plan.status !== 'DRAFT') {
+      return error(409, 'CONFLICT', '仅草稿状态可编辑');
+    }
+    const body = (await request.json().catch(() => null)) as UpdateFlightPlanRequest | null;
+    if (!body?.input) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'input', message: '缺少 input' },
+      ]);
+    }
+    const input = normalizeInput(body.input);
+    const invalid = validatePlanInput(input);
+    if (invalid.length > 0) return validationError(invalid);
+    plan.input = input;
+    plan.updatedAt = new Date().toISOString();
+    return HttpResponse.json(ok(toDetail(plan)));
+  }),
+
+  http.delete('*/api/v1/flight-plans/:id', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:delete');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    if (plan.status === 'DRAFT') {
+      plan.deleted = true;
+      return HttpResponse.json(ok({ message: '草稿已删除' }));
+    }
+    if (plan.status === 'CALCULATED') {
+      plan.status = 'ARCHIVED';
+      plan.updatedAt = new Date().toISOString();
+      return HttpResponse.json(ok({ message: '计划已归档' }));
+    }
+    return error(409, 'CONFLICT', '已归档计划不可再次删除');
+  }),
+
+  http.post('*/api/v1/flight-plans/:id/recalculate', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:update');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    if (plan.status === 'ARCHIVED') {
+      return error(409, 'CONFLICT', '已归档计划不可重算');
+    }
+    const keyResult = readIdempotencyKey(request);
+    if ('response' in keyResult) return keyResult.response;
+    const key = keyResult.key;
+    const requestHash = hashValue(plan.id);
+    const ledgerKey = key ? `${auth.tenantCode}:RECALCULATE:${key}` : null;
+    if (ledgerKey) {
+      const existing = idempotencyLedger.get(ledgerKey);
+      if (existing) {
+        if (existing.hash !== requestHash) {
+          return error(409, 'CONFLICT', '幂等键已被使用且请求内容不一致');
+        }
+        return HttpResponse.json(ok(existing.response));
+      }
+    }
+
+    const wasDraft = plan.status === 'DRAFT';
+    const nextVersion = wasDraft ? 1 : plan.version + 1;
+    const now = new Date().toISOString();
+    const result = buildMockCalculation(plan.input, {
+      version: nextVersion,
+      calculatedAt: now,
+      weatherSnapshotAt: now,
+    });
+    if (!result) return error(500, 'INTERNAL_ERROR', '计算失败');
+    plan.status = 'CALCULATED';
+    plan.version = nextVersion;
+    plan.result = result;
+    plan.updatedAt = now;
+    plan.versions.push({
+      version: nextVersion,
+      calculatedAt: now,
+      triggeredBy: auth.userId,
+      triggerAction: wasDraft ? 'CREATE' : 'RECALCULATE',
+      navdataCycle: MOCK_NAVDATA_CYCLE.airacCode,
+      weatherSnapshotAt: now,
+      input: plan.input,
+      result,
+    });
+    const detail = toDetail(plan);
+    if (ledgerKey) {
+      idempotencyLedger.set(ledgerKey, {
+        hash: requestHash,
+        response: JSON.parse(JSON.stringify(detail)) as FlightPlanDetail,
+      });
+    }
+    return HttpResponse.json(ok(detail));
+  }),
+
+  http.get('*/api/v1/flight-plans/:id/versions', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    const items = [...plan.versions]
+      .sort((a, b) => b.version - a.version)
+      .map(toVersionSummary);
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.get('*/api/v1/flight-plans/:id/versions/:version', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    const versionNumber = Number.parseInt(String(params.version ?? ''), 10);
+    const snapshot = plan.versions.find((item) => item.version === versionNumber);
+    if (!snapshot) return error(404, 'NOT_FOUND', '版本不存在');
+    return HttpResponse.json(ok(snapshot));
+  }),
+
+  http.get('*/api/v1/flight-plans/:id/ofp', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:export');
+    if (!isActor(auth)) return auth;
+    const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+    const url = new URL(request.url);
+    const formatParam = url.searchParams.get('format') ?? 'html';
+    if (formatParam !== 'html' && formatParam !== 'pdf') {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'format', message: 'format 仅支持 html 或 pdf' },
+      ]);
+    }
+    const versionParam = url.searchParams.get('version');
+    let snapshot: StoredVersion | undefined;
+    if (versionParam != null && versionParam !== '') {
+      const versionNumber = Number.parseInt(versionParam, 10);
+      if (!Number.isInteger(versionNumber) || versionNumber < 1) {
+        return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+          { field: 'version', message: 'version 必须为大于等于 1 的整数' },
+        ]);
+      }
+      snapshot = plan.versions.find((item) => item.version === versionNumber);
+      if (!snapshot) return error(404, 'NOT_FOUND', '版本不存在');
+    } else {
+      snapshot = plan.versions.find((item) => item.version === plan.version);
+    }
+    if (plan.status === 'DRAFT' || !plan.result || !snapshot) {
+      return error(409, 'CONFLICT', '计划尚未计算，无 OFP 可导出');
+    }
+    const filename = `OFP-${plan.planNo}-v${snapshot.version}`;
+    if (formatParam === 'pdf') {
+      const result = snapshot.result;
+      const pdf = buildMinimalPdf([
+        'AeroTally OFP (DEMO DATA - NOT FOR DISPATCH)',
+        `Plan: ${plan.planNo}   Version: v${snapshot.version}   Status: ${plan.status}`,
+        `Route: ${snapshot.input.origin} -> ${snapshot.input.destination}   Aircraft: ${snapshot.input.aircraftType} ${snapshot.input.registration ?? ''}`,
+        `ETD (UTC): ${snapshot.input.etdUtc}`,
+        `Calculated At: ${snapshot.calculatedAt}   AIRAC: ${snapshot.navdataCycle}`,
+        `Distance: ${result.summary.distanceNm.toFixed(1)} NM   Flight Time: ${result.summary.flightTimeMin.toFixed(1)} min   Block Time: ${result.summary.blockTimeMin.toFixed(1)} min`,
+        `Takeoff Fuel: ${result.summary.takeoffFuelKg} kg   Landing Fuel: ${result.summary.landingFuelKg} kg`,
+        `ZFW: ${result.weight.zfwKg} kg   TOW: ${result.weight.towKg} kg   LW: ${result.weight.lwKg} kg`,
+        `Limits OK: ${result.weight.limitsOk ? 'YES' : 'NO'}   Limiting Factor: ${result.weight.limitingFactor ?? 'NONE'}`,
+        'DEMO_DATA_NOT_FOR_DISPATCH - NOT FOR ACTUAL FLIGHT OR DISPATCH',
+      ]);
+      return new HttpResponse(pdf, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${filename}.pdf"`,
+        },
+      });
+    }
+    return new HttpResponse(buildOfpHtml(plan, snapshot), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Disposition': `inline; filename="${filename}.html"`,
+      },
+    });
   }),
 ];
