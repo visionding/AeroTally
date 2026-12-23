@@ -1,0 +1,110 @@
+package com.aerotally.aeroinfo.web;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class AeroInfoApiTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Test
+    void unauthenticatedWeatherRequestIsRejected() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/metar/ZSPD"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void metarAndTafAreServedFromMockProvider() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/metar/ZSPD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.stationIcao").value("ZSPD"))
+                .andExpect(jsonPath("$.data.kind").value("METAR"))
+                .andExpect(jsonPath("$.data.raw", containsString("(DEMO)")))
+                .andExpect(jsonPath("$.data.source").value("MOCK"))
+                .andExpect(jsonPath("$.data.stale").value(false));
+
+        mockMvc.perform(get("/api/v1/weather/taf/ZSPD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kind").value("TAF"))
+                .andExpect(jsonPath("$.data.raw", containsString("TAF ZSPD")));
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void notamsCanBeFilteredAndPaged() throws Exception {
+        mockMvc.perform(get("/api/v1/notams").param("airport", "ZSPD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].airportIcao").value("ZSPD"));
+
+        mockMvc.perform(get("/api/v1/notams").param("page", "1").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(5))
+                .andExpect(jsonPath("$.data.items", hasSize(2)));
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void internalBriefingReturnsWindsStationWeatherAndNotams() throws Exception {
+        String body = """
+                {
+                  "stations": ["ZSPD", "ZBAA"],
+                  "points": [
+                    {"ident": "ZSPD", "lat": 31.1443, "lon": 121.8083},
+                    {"ident": "PUD", "lat": 31.60, "lon": 121.30},
+                    {"ident": "ZBAA", "lat": 40.0799, "lon": 116.6031}
+                  ],
+                  "altitudeFt": 33000,
+                  "etdUtc": "2026-12-22T08:00:00Z",
+                  "etaUtc": "2026-12-22T10:00:00Z"
+                }
+                """;
+        mockMvc.perform(post("/internal/v1/aero-briefing")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source").value("MOCK"))
+                .andExpect(jsonPath("$.data.stale").value(false))
+                .andExpect(jsonPath("$.data.winds", hasSize(3)))
+                .andExpect(jsonPath("$.data.winds[*].ident", hasItem("PUD")))
+                .andExpect(jsonPath("$.data.winds[*].altitudeFt", hasItem(33000)))
+                .andExpect(jsonPath("$.data.winds[0].windDirDeg").isNumber())
+                .andExpect(jsonPath("$.data.winds[0].windKt").isNumber())
+                .andExpect(jsonPath("$.data.stationWeather", hasSize(4)))
+                .andExpect(jsonPath("$.data.stationWeather[*].kind", hasItem("METAR")))
+                .andExpect(jsonPath("$.data.stationWeather[*].kind", hasItem("TAF")))
+                .andExpect(jsonPath("$.data.notams", hasSize(2)))
+                .andExpect(jsonPath("$.data.notams[*].airportIcao", hasItem("ZSPD")));
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void invalidBriefingAltitudeIsRejected() throws Exception {
+        String body = """
+                {"stations": ["ZSPD"], "altitudeFt": 1000}
+                """;
+        mockMvc.perform(post("/internal/v1/aero-briefing")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+}
