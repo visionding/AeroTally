@@ -23,6 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("memory")
 class IamQuotaApiTest {
 
+    private static final String HASH_A = "a".repeat(64);
+    private static final String HASH_B = "b".repeat(64);
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -31,7 +34,7 @@ class IamQuotaApiTest {
 
     @BeforeEach
     void resetQuota() {
-        jdbcTemplate.update("UPDATE tenant_subscription SET used_calc_count = 0");
+        jdbcTemplate.update("UPDATE tenant_subscription SET used_calc_count = 0, status = 'ACTIVE'");
         jdbcTemplate.update("DELETE FROM quota_consume_idempotency");
     }
 
@@ -47,17 +50,23 @@ class IamQuotaApiTest {
                         .toArray(org.springframework.security.core.GrantedAuthority[]::new));
     }
 
-    private static String body(String tenantId, String key) {
+    private static String consumeBody(String tenantId, String key, String operation, String requestHash) {
         return """
-                {"tenantId":"%s","units":1,"idempotencyKey":"%s"}
-                """.formatted(tenantId, key);
+                {"tenantId":"%s","units":1,"idempotencyKey":"%s","operation":"%s","requestHash":"%s"}
+                """.formatted(tenantId, key, operation, requestHash);
+    }
+
+    private static String releaseBody(String tenantId, String key, String operation, String requestHash) {
+        return """
+                {"tenantId":"%s","idempotencyKey":"%s","operation":"%s","requestHash":"%s"}
+                """.formatted(tenantId, key, operation, requestHash);
     }
 
     @Test
     void unauthenticatedRequestIsRejected() throws Exception {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_1", "key-unauth")))
+                        .content(consumeBody("tn_1", "key-unauth", "CREATE", HASH_A)))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -66,7 +75,7 @@ class IamQuotaApiTest {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_1", "key-1")))
+                        .content(consumeBody("tn_1", "key-1", "CREATE", HASH_A)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("OK"))
                 .andExpect(jsonPath("$.data.allowed").value(true))
@@ -78,7 +87,7 @@ class IamQuotaApiTest {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_1", "key-1")))
+                        .content(consumeBody("tn_1", "key-1", "CREATE", HASH_A)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.duplicate").value(true))
                 .andExpect(jsonPath("$.data.used").value(1))
@@ -87,7 +96,7 @@ class IamQuotaApiTest {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_1", "key-2")))
+                        .content(consumeBody("tn_1", "key-2", "CREATE", HASH_A)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.duplicate").value(false))
                 .andExpect(jsonPath("$.data.used").value(2))
@@ -95,11 +104,115 @@ class IamQuotaApiTest {
     }
 
     @Test
+    void reusingKeyWithDifferentOperationOrHashIsRejected() throws Exception {
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-bound", "CREATE", HASH_A)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-bound", "CREATE", HASH_B)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-bound", "RECALCULATE", HASH_A)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        Integer used = jdbcTemplate.queryForObject(
+                "SELECT used_calc_count FROM tenant_subscription WHERE tenant_id = 1", Integer.class);
+        org.assertj.core.api.Assertions.assertThat(used).isEqualTo(1);
+    }
+
+    @Test
+    void replayRequiresActiveSubscription() throws Exception {
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-active", "CREATE", HASH_A)))
+                .andExpect(status().isOk());
+
+        jdbcTemplate.update("UPDATE tenant_subscription SET status = 'SUSPENDED' WHERE tenant_id = 1");
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-active", "CREATE", HASH_A)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("QUOTA_UNAVAILABLE"));
+    }
+
+    @Test
+    void releaseRollsBackQuotaOnceAndBlocksReplayOfRefundedKey() throws Exception {
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-release", "CREATE", HASH_A)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/internal/v1/quota/release")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(releaseBody("tn_1", "key-release", "CREATE", HASH_A)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.released").value(true))
+                .andExpect(jsonPath("$.data.duplicate").value(false))
+                .andExpect(jsonPath("$.data.used").value(0))
+                .andExpect(jsonPath("$.data.remaining").value(100));
+
+        mockMvc.perform(post("/internal/v1/quota/release")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(releaseBody("tn_1", "key-release", "CREATE", HASH_A)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.released").value(false))
+                .andExpect(jsonPath("$.data.duplicate").value(true))
+                .andExpect(jsonPath("$.data.used").value(0));
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-release", "CREATE", HASH_A)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        Integer used = jdbcTemplate.queryForObject(
+                "SELECT used_calc_count FROM tenant_subscription WHERE tenant_id = 1", Integer.class);
+        org.assertj.core.api.Assertions.assertThat(used).isZero();
+    }
+
+    @Test
+    void releaseWithDifferentBindingIsRejected() throws Exception {
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-release-bind", "CREATE", HASH_A)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/internal/v1/quota/release")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(releaseBody("tn_1", "key-release-bind", "CREATE", HASH_B)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        Integer used = jdbcTemplate.queryForObject(
+                "SELECT used_calc_count FROM tenant_subscription WHERE tenant_id = 1", Integer.class);
+        org.assertj.core.api.Assertions.assertThat(used).isEqualTo(1);
+    }
+
+    @Test
     void crossTenantQuotaConsumeIsForbidden() throws Exception {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_2", "key-cross")))
+                        .content(consumeBody("tn_2", "key-cross", "CREATE", HASH_A)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -111,7 +224,7 @@ class IamQuotaApiTest {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("tn_1", "key-exceeded")))
+                        .content(consumeBody("tn_1", "key-exceeded", "CREATE", HASH_A)))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("QUOTA_EXCEEDED"));
 
@@ -121,18 +234,34 @@ class IamQuotaApiTest {
     }
 
     @Test
-    void invalidTenantIdAndUnitsAreRejected() throws Exception {
+    void invalidTenantIdUnitsOperationAndHashAreRejected() throws Exception {
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("bad", "key-bad")))
+                        .content(consumeBody("bad", "key-bad", "CREATE", HASH_A)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         mockMvc.perform(post("/internal/v1/quota/try-consume")
                         .with(tenantJwt(1L, List.of("flightplan:create")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"tenantId\":\"tn_1\",\"units\":2,\"idempotencyKey\":\"key-units\"}"))
+                        .content("""
+                                {"tenantId":"tn_1","units":2,"idempotencyKey":"key-units","operation":"CREATE","requestHash":"%s"}
+                                """.formatted(HASH_A)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-op", "bad-op", HASH_A)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/internal/v1/quota/try-consume")
+                        .with(tenantJwt(1L, List.of("flightplan:create")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consumeBody("tn_1", "key-hash", "CREATE", "not-a-hash")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
