@@ -71,6 +71,28 @@ public class NavdataClient {
         }
     }
 
+    public void validateAircraftType(String aircraftTypeId) {
+        try {
+            Envelope<AircraftTypeListDto> response = restClient.get()
+                    .uri("/api/v1/aircraft-types")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {
+                    });
+            if (response == null || response.data() == null || response.data().items() == null) {
+                throw new ApiException(ErrorCode.NAVDATA_UNAVAILABLE, "导航数据响应为空");
+            }
+            boolean exists = response.data().items().stream()
+                    .anyMatch(item -> item != null && item.id() != null
+                            && item.id().equalsIgnoreCase(aircraftTypeId));
+            if (!exists) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "请求参数校验失败",
+                        List.of(new FieldIssue("aircraftTypeId", "机型不存在")));
+            }
+        } catch (RestClientResponseException | ResourceAccessException ex) {
+            throw new ApiException(ErrorCode.NAVDATA_UNAVAILABLE, "导航数据服务暂不可用");
+        }
+    }
+
     private ApiException mapNotFound(RestClientResponseException ex) {
         String message = "导航数据不存在或未启用";
         try {
@@ -144,6 +166,12 @@ public class NavdataClient {
     }
 
     private record Envelope<T>(String code, String message, T data, String traceId) {
+    }
+
+    private record AircraftTypeListDto(List<AircraftTypeRefDto> items) {
+    }
+
+    private record AircraftTypeRefDto(String id) {
     }
 
     private record CalcContextDto(
