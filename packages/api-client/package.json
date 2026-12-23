@@ -1,0 +1,25 @@
+{
+  "name": "@aerotally/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mocks": "./src/mocks/index.ts"
+  },
+  "scripts": {
+    "generate": "orval --config orval.config.ts",
+    "clean": "rm -rf src/generated",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.62.7",
+    "axios": "1.7.9",
+    "msw": "2.7.0"
+  },
+  "devDependencies": {
+    "@faker-js/faker": "9.2.0",
+    "orval": "7.10.0",
+    "typescript": "5.6.3"
+  }
+}

@@ -1,0 +1,74 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: gateway-service
+  main:
+    web-application-type: reactive
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      discovery:
+        enabled: ${NACOS_ENABLED:false}
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      config:
+        enabled: ${NACOS_ENABLED:false}
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        import-check:
+          enabled: false
+    gateway:
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin X-Trace-Id, RETAIN_FIRST
+      routes:
+        - id: iam-auth
+          uri: ${IAM_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/auth/**,/api/v1/me,/api/v1/roles,/api/v1/users/**,/api/v1/team/**,/api/v1/subscription/**,/api/v1/subscription-plans/**,/api/v1/subscriptions/**,/api/v1/tenants/**,/api/v1/workspace/**,/api/v1/admin/**,/api/v1/monitor/**,/api/v1/audit-logs/**,/api/v1/settings/**,/api/v1/api-keys/**,/api/v1/webhooks/**
+        - id: iam-jwks
+          uri: ${IAM_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/.well-known/jwks.json
+        - id: navdata
+          uri: ${NAVDATA_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/navdata/**,/api/v1/airports/**,/api/v1/airports,/api/v1/airways/**,/api/v1/airways,/api/v1/waypoints/**,/api/v1/waypoints,/api/v1/airac/**,/api/v1/aircraft-types/**,/api/v1/aircraft-types,/api/v1/fuel-policies/**,/api/v1/fuel-policies
+        - id: aero-info
+          uri: ${AERO_INFO_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/v1/weather/**,/api/v1/notams/**,/api/v1/notams
+        - id: flightplan
+          uri: ${FLIGHTPLAN_SERVICE_URI:http://localhost:8084}
+          predicates:
+            - Path=/api/v1/flight-plans/**,/api/v1/flight-plans,/api/v1/calc-jobs/**,/api/v1/fleet/**
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+
+aerotally:
+  security:
+    issuer: ${JWT_ISSUER:at-iam}
+    audience: ${JWT_AUDIENCE:at-api}
+    revocation-check-enabled: ${AUTH_REVOCATION_CHECK:true}
+  gateway:
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    health:
+      show-details: never
+    gateway:
+      enabled: true

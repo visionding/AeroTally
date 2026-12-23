@@ -15,6 +15,19 @@ Java 21 · Spring Boot 3.3 · Maven multi-module · RocketMQ + PostgreSQL/PostGI
 | `common/common-security/` | JWT resource-server helpers | — | — |
 | `common/common-test/` | Testcontainers / fixtures base | — | — |
 
+## Local run
+
+```bash
+# from repo root (memory profile: H2 in-memory DB + in-process cache/MQ, no external deps)
+make backend-up              # services on 8080-8084
+make backend-down
+
+# with real PostgreSQL/Redis/RocketMQ (after `make up`)
+SPRING_PROFILES_ACTIVE=default make backend-up
+```
+
+Health: `GET http://localhost:808{0..4}/actuator/health`. Demo accounts are documented in the root `README.md`.
+
 - Architecture & APIs: `../docs/project-design.md`, `../docs/functional-design.md`, `../docs/backend-design.md`
 - Agent conventions: `AGENTS.md` (this folder)
 - Skills: `.claude/skills/` (+ `.agents/skills/` canonical, `skills-lock.json`)

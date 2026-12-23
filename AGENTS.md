@@ -3,7 +3,9 @@
 Monorepo: `backend/` (Java 21 + Maven) · `frontend/admin` (React + Semi Design) · `frontend/saas` (React + shadcn/ui + Radix + Tailwind) · `contracts/` (OpenAPI) · `packages/api-client` · `docs/`
 
 ## Commands
-- `make up` / `make down` — local deps (PostgreSQL, Redis, RocketMQ, Nacos)
+- `make up` / `make down` — real local deps for default profile (PostgreSQL, Redis, RocketMQ, Nacos); memory profile needs none
+- `make bootstrap` — install JS deps + `pnpm contract:gen`
+- `make backend-up` / `make backend-down` — build/run/stop all 5 services (default `memory`: H2 + in-process cache/MQ)
 - `make verify-fast` — quick checks on changed files
 - `make test-hooks` — smoke-test all project hooks
 - `make verify` — full checks (CI equivalent)

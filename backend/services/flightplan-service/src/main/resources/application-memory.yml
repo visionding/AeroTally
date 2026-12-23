@@ -1,0 +1,5 @@
+# Local memory profile: no RocketMQ broker/nameserver; events go to the in-process MessagePublisher.
+spring:
+  autoconfigure:
+    exclude:
+      - org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration

@@ -1,0 +1,392 @@
+openapi: 3.0.3
+info:
+  title: AeroTally IAM API
+  description: |
+    航筹 AeroTally IAM 契约（认证、会话、当前用户）。
+    统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
+  version: 0.1.0
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: 登录、租户选择、令牌刷新与注销
+  - name: me
+    description: 当前登录用户与权限
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录
+      description: |
+        校验邮箱与密码。命中单个租户时返回 access token 并设置 Refresh Cookie；
+        命中多个租户且未传 tenantCode 时返回 requiresTenantSelection=true 与 selectionToken。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功（或需要选择租户）
+          headers:
+            Set-Cookie:
+              description: refresh_token（HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 凭证无效（INVALID_CREDENTIALS）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 租户已停用（TENANT_DISABLED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '423':
+          description: 账号暂时锁定（ACCOUNT_LOCKED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 请求过于频繁
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/select-tenant:
+    post:
+      tags: [auth]
+      operationId: selectTenant
+      summary: 选择租户换取正式会话
+      description: Authorization 携带 login 返回的 selectionToken（单次使用，5 分钟有效）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectTenantRequest'
+      responses:
+        '200':
+          description: 已选定租户并签发正式会话
+          headers:
+            Set-Cookie:
+              description: refresh_token
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 选择凭证无效、过期或已使用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshSession
+      summary: 刷新会话
+      description: 读取 HttpOnly Refresh Cookie，轮换 refresh token 并返回新的 access token。
+      security: []
+      responses:
+        '200':
+          description: 刷新成功
+          headers:
+            Set-Cookie:
+              description: 轮换后的 refresh_token
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResult'
+        '401':
+          description: 会话无效、过期或检测到复用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 注销当前会话
+      description: 吊销当前 access token 的 jti，并撤销 Refresh Cookie 对应的会话。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已注销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/me:
+    get:
+      tags: [me]
+      operationId: getCurrentUser
+      summary: 当前登录用户
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前用户、租户与权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        tenantCode:
+          type: string
+          maxLength: 32
+    LoginResponse:
+      type: object
+      required: [requiresTenantSelection]
+      properties:
+        requiresTenantSelection:
+          type: boolean
+        tokenType:
+          type: string
+          example: Bearer
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+          description: access token 有效秒数
+          example: 900
+        me:
+          $ref: '#/components/schemas/MeResponse'
+        selectionToken:
+          type: string
+          description: requiresTenantSelection=true 时返回，5 分钟有效、单次使用
+        tenants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantOption'
+    TenantOption:
+      type: object
+      required: [membershipId, tenantCode, tenantName, roleCode]
+      properties:
+        membershipId:
+          type: string
+          example: tm_1
+        tenantCode:
+          type: string
+          example: demo
+        tenantName:
+          type: string
+          example: 云途航空
+        roleCode:
+          type: string
+          example: DISPATCHER
+    SelectTenantRequest:
+      type: object
+      required: [membershipId]
+      properties:
+        membershipId:
+          type: string
+          example: tm_1
+    AuthSession:
+      type: object
+      required: [accessToken, tokenType, expiresIn, me]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          format: int64
+          example: 900
+        me:
+          $ref: '#/components/schemas/MeResponse'
+    MeResponse:
+      type: object
+      required: [user, roles, permissions]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        tenant:
+          $ref: '#/components/schemas/TenantRef'
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+    UserSummary:
+      type: object
+      required: [id, email, displayName, platformAdmin]
+      properties:
+        id:
+          type: string
+          example: usr_1
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        platformAdmin:
+          type: boolean
+    TenantRef:
+      type: object
+      required: [id, code, name]
+      properties:
+        id:
+          type: string
+          example: tn_1
+        code:
+          type: string
+          example: demo
+        name:
+          type: string
+          example: 云途航空
+        status:
+          type: string
+          example: ACTIVE
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    FieldIssue:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [code, message, details, traceId]
+      properties:
+        code:
+          type: string
+          example: INVALID_CREDENTIALS
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldIssue'
+        traceId:
+          type: string
+    LoginResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/LoginResponse'
+        traceId:
+          type: string
+    AuthSessionResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/AuthSession'
+        traceId:
+          type: string
+    MeResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/MeResponse'
+        traceId:
+          type: string
+    MessageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/MessageResponse'
+        traceId:
+          type: string

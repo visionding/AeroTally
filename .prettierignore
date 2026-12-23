@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+pnpm-lock.yaml
+packages/api-client/src/generated
+frontend/*/public/mockServiceWorker.js
+*.md
+.harness
+.data
+**/.agents
+**/.claude
+**/skills-lock.json

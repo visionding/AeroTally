@@ -2,9 +2,39 @@
   "name": "aerotally",
   "private": true,
   "packageManager": "pnpm@10.34.1",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "contract:gen": "echo \"[M0] contract:gen — wire Orval/openapi-generator once contracts exist\" && exit 0",
-    "contract:check": "echo \"[M0] contract:check — wire Spectral + openapi-diff once contracts exist\" && exit 0",
+    "contract:gen": "pnpm --filter @aerotally/api-client generate",
+    "contract:check": "python3 scripts/contract-lint.py",
+    "dev:admin": "pnpm --filter admin dev",
+    "dev:saas": "pnpm --filter saas dev",
+    "build": "pnpm -r --if-present build",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r --if-present test",
     "verify-fast": "./scripts/verify-fast.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "16.1.0",
+    "@types/node": "22.10.2",
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "@vitejs/plugin-react": "4.3.4",
+    "eslint": "9.17.0",
+    "eslint-config-prettier": "9.1.0",
+    "eslint-plugin-react-hooks": "5.1.0",
+    "eslint-plugin-react-refresh": "0.4.16",
+    "globals": "15.14.0",
+    "jsdom": "25.0.1",
+    "prettier": "3.4.2",
+    "typescript": "5.6.3",
+    "typescript-eslint": "8.18.1",
+    "vite": "5.4.19",
+    "vitest": "2.1.9"
   }
 }

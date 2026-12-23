@@ -7,6 +7,13 @@ set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# The project targets Java 21; on macOS the default JDK may be newer.
+if [ -z "${JAVA_HOME:-}" ] && [ "$(uname -s)" = "Darwin" ] && [ -x /usr/libexec/java_home ]; then
+  if jdk21="$(/usr/libexec/java_home -v 21 2>/dev/null)"; then
+    export JAVA_HOME="$jdk21"
+  fi
+fi
+
 fail=0
 note() { printf 'verify-fast: %s\n' "$*"; }
 bad() {
@@ -98,7 +105,10 @@ if [ -x backend/mvnw ] && [ -f backend/pom.xml ] && [ ${#changed[@]} -gt 0 ]; th
     case "$f" in backend/*) be_changed="$be_changed"$'\n'"$f" ;; esac
   done
   if [ -n "$be_changed" ]; then
-    modules="$(printf '%s\n' "$be_changed" | sed -E 's#^(backend/(services|common)/[^/]+|backend/gateway-service)/.*#\1#' | grep -E '^backend/' | sort -u || true)"
+    modules="$(printf '%s\n' "$be_changed" | awk -F/ '
+      $1 == "backend" && ($2 == "common" || $2 == "services") && NF >= 4 { print $1"/"$2"/"$3 }
+      $1 == "backend" && $2 == "gateway-service" && NF >= 3 { print "backend/gateway-service" }
+    ' | sort -u || true)"
     if [ -n "$modules" ]; then
       pl="$(printf '%s\n' "$modules" | sed 's#^backend/##' | paste -sd, -)"
       note "backend compile: -pl $pl"
@@ -116,6 +126,10 @@ fi
 
 # --- 5) frontend: affected apps (M1+) ------------------------------------
 if [ -d frontend ] && [ ${#changed[@]} -gt 0 ]; then
+  if [ ! -d packages/api-client/src/generated ] && [ -x node_modules/.bin/orval ]; then
+    note "api-client generated code missing; running contract:gen"
+    if ! pnpm --filter @aerotally/api-client generate >/dev/null; then bad "contract:gen"; fi
+  fi
   for app in admin saas; do
     appdir="frontend/$app"
     [ -f "$appdir/package.json" ] || continue
@@ -125,7 +139,7 @@ if [ -d frontend ] && [ ${#changed[@]} -gt 0 ]; then
     done
     [ -n "$app_changed" ] || continue
     if [ -x "$ROOT/node_modules/.bin/eslint" ]; then
-      lint_files="$(grep -E '\.(ts|tsx|js|jsx)$' <<<"$app_changed" || true)"
+      lint_files="$(grep -E '\.(ts|tsx|js|jsx)$' <<<"$app_changed" | grep -v '/public/mockServiceWorker\.js$' || true)"
       if [ -n "$lint_files" ]; then
         note "eslint: $app"
         # shellcheck disable=SC2086

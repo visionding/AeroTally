@@ -6,11 +6,12 @@ services:
       POSTGRES_PASSWORD: aerotally
       POSTGRES_DB: at_iam
     ports:
-      - "5432:5432"
+      - '5432:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./scripts/docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-service-databases.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aerotally"]
+      test: ['CMD-SHELL', 'pg_isready -U aerotally']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -18,13 +19,13 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - '6379:6379'
 
   rocketmq-namesrv:
     image: apache/rocketmq:5.3.4
     command: sh mqnamesrv
     ports:
-      - "9876:9876"
+      - '9876:9876'
 
   rocketmq-broker:
     image: apache/rocketmq:5.3.4
@@ -34,25 +35,25 @@ services:
     depends_on:
       - rocketmq-namesrv
     ports:
-      - "10911:10911"
-      - "10909:10909"
+      - '10911:10911'
+      - '10909:10909'
 
   rocketmq-dashboard:
     image: apacherocketmq/rocketmq-dashboard:latest
     environment:
-      JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876"
+      JAVA_OPTS: '-Drocketmq.namesrv.addr=rocketmq-namesrv:9876'
     depends_on:
       - rocketmq-namesrv
     ports:
-      - "8088:8080"
+      - '8088:8080'
 
   nacos:
     image: nacos/nacos-server:v2.4.3
     environment:
       MODE: standalone
     ports:
-      - "8848:8848"
-      - "9848:9848"
+      - '8848:8848'
+      - '9848:9848'
 
 volumes:
   pgdata:

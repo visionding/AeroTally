@@ -1,0 +1,154 @@
+{
+  "accounts": [
+    {
+      "email": "admin@aerotally.dev",
+      "password": "Admin@1234",
+      "accessToken": "mock-access-platform-admin",
+      "user": {
+        "id": "usr_1",
+        "email": "admin@aerotally.dev",
+        "displayName": "平台管理员",
+        "platformAdmin": true
+      },
+      "tenant": null,
+      "roles": ["PLATFORM_ADMIN"],
+      "permissions": [
+        "audit:read",
+        "monitor:read",
+        "navdata:write",
+        "setting:manage",
+        "tenant:manage"
+      ],
+      "memberships": []
+    },
+    {
+      "email": "admin@demo.aero",
+      "password": "Demo@1234",
+      "accessToken": "mock-access-demo-admin",
+      "user": {
+        "id": "usr_2",
+        "email": "admin@demo.aero",
+        "displayName": "张运营",
+        "platformAdmin": false
+      },
+      "tenant": {
+        "id": "tn_1",
+        "code": "demo",
+        "name": "云途航空",
+        "status": "ACTIVE"
+      },
+      "roles": ["TENANT_ADMIN"],
+      "permissions": [
+        "developer:manage",
+        "fleet:read",
+        "fleet:write",
+        "flightplan:create",
+        "flightplan:delete",
+        "flightplan:export",
+        "flightplan:read",
+        "flightplan:update",
+        "navdata:read",
+        "subscription:read",
+        "team:manage",
+        "team:read"
+      ],
+      "memberships": []
+    },
+    {
+      "email": "dispatcher@demo.aero",
+      "password": "Demo@1234",
+      "accessToken": "mock-access-demo-dispatcher",
+      "user": {
+        "id": "usr_3",
+        "email": "dispatcher@demo.aero",
+        "displayName": "李签派",
+        "platformAdmin": false
+      },
+      "tenant": {
+        "id": "tn_1",
+        "code": "demo",
+        "name": "云途航空",
+        "status": "ACTIVE"
+      },
+      "roles": ["DISPATCHER"],
+      "permissions": [
+        "fleet:read",
+        "flightplan:create",
+        "flightplan:delete",
+        "flightplan:export",
+        "flightplan:read",
+        "flightplan:update",
+        "navdata:read"
+      ],
+      "memberships": []
+    },
+    {
+      "email": "viewer@demo.aero",
+      "password": "Demo@1234",
+      "accessToken": "mock-access-demo-viewer",
+      "user": {
+        "id": "usr_4",
+        "email": "viewer@demo.aero",
+        "displayName": "王观察",
+        "platformAdmin": false
+      },
+      "tenant": {
+        "id": "tn_1",
+        "code": "demo",
+        "name": "云途航空",
+        "status": "ACTIVE"
+      },
+      "roles": ["VIEWER"],
+      "permissions": ["fleet:read", "flightplan:read", "navdata:read"],
+      "memberships": []
+    },
+    {
+      "email": "multi@demo.aero",
+      "password": "Demo@1234",
+      "accessToken": null,
+      "user": {
+        "id": "usr_5",
+        "email": "multi@demo.aero",
+        "displayName": "赵多租户",
+        "platformAdmin": false
+      },
+      "tenant": null,
+      "roles": [],
+      "permissions": [],
+      "memberships": [
+        {
+          "membershipId": "tm_4",
+          "accessToken": "mock-access-tm-4",
+          "tenant": {
+            "id": "tn_1",
+            "code": "demo",
+            "name": "云途航空",
+            "status": "ACTIVE"
+          },
+          "roleCode": "DISPATCHER",
+          "permissions": [
+            "fleet:read",
+            "flightplan:create",
+            "flightplan:delete",
+            "flightplan:export",
+            "flightplan:read",
+            "flightplan:update",
+            "navdata:read"
+          ]
+        },
+        {
+          "membershipId": "tm_5",
+          "accessToken": "mock-access-tm-5",
+          "tenant": {
+            "id": "tn_2",
+            "code": "north",
+            "name": "北域通航",
+            "status": "ACTIVE"
+          },
+          "roleCode": "VIEWER",
+          "permissions": ["fleet:read", "flightplan:read", "navdata:read"]
+        }
+      ]
+    }
+  ]
+}

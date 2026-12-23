@@ -1,7 +1,7 @@
 ---
 name: ci
 
-"on":
+'on':
   push:
   pull_request:
 
@@ -9,18 +9,54 @@ permissions:
   contents: read
 
 jobs:
-  skeleton:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+
       - name: Ensure PyYAML
         run: |
           if ! python3 -c "import yaml" 2>/dev/null; then
             python3 -m pip install --break-system-packages --user pyyaml
           fi
-      - name: Repository skeleton checks
-        run: ./scripts/verify-fast.sh
-      - name: Hook smoke tests
-        run: ./scripts/hooks/test-hooks.sh
+
+      - name: Repository hygiene and hook smoke tests
+        run: |
+          ./scripts/verify-fast.sh
+          ./scripts/hooks/test-hooks.sh
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Backend tests
+        working-directory: backend
+        run: ./mvnw -B test
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Contract lint and codegen
+        run: |
+          pnpm contract:check
+          pnpm contract:gen
+
+      - name: Frontend checks
+        run: |
+          pnpm lint
+          pnpm test
+          pnpm build
