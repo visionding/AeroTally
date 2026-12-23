@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: AeroTally Flightplan API
   description: |
-    航筹 AeroTally 飞行计划契约：预览计算、保存/草稿、计划库、版本快照、重算与 OFP 导出。
+    航筹 AeroTally 飞行计划契约：预览计算、保存/草稿、计划库、版本快照、重算、OFP 导出与租户机队。
     统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
     所有演示结果均为非适航/非签派数据，结果 warnings 固定包含 `DEMO_DATA_NOT_FOR_DISPATCH`。
   version: 0.1.0
@@ -11,6 +11,8 @@ servers:
 tags:
   - name: flight-plans
     description: 飞行计划计算、保存、查询、版本与 OFP
+  - name: fleet
+    description: 租户机队机号管理
 paths:
   /api/v1/flight-plans/calculate:
     post:
@@ -525,6 +527,196 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/fleet/aircraft:
+    get:
+      tags: [fleet]
+      operationId: listFleetAircraft
+      summary: 当前租户机号列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: aircraftTypeId
+          in: query
+          required: false
+          description: 按机型 ID 过滤
+          schema:
+            type: string
+            maxLength: 16
+            example: A320
+        - name: status
+          in: query
+          required: false
+          description: 按状态过滤
+          schema:
+            type: string
+            enum: [ACTIVE, INACTIVE]
+      responses:
+        '200':
+          description: 机号列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetAircraftListResult'
+        '400':
+          description: 查询参数校验失败（VALIDATION_ERROR）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 fleet:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [fleet]
+      operationId: createFleetAircraft
+      summary: 新增机号
+      description: 注册号在当前租户内唯一；机型 ID 必须存在于 navdata。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFleetAircraftRequest'
+      responses:
+        '200':
+          description: 已创建的机号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetAircraftResult'
+        '400':
+          description: 字段校验失败（VALIDATION_ERROR）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 fleet:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 注册号已存在（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 导航数据服务不可用（NAVDATA_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/fleet/aircraft/{id}:
+    patch:
+      tags: [fleet]
+      operationId: updateFleetAircraft
+      summary: 编辑或启停机号
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FleetAircraftId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFleetAircraftRequest'
+      responses:
+        '200':
+          description: 更新后的机号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetAircraftResult'
+        '400':
+          description: 字段校验失败（VALIDATION_ERROR）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 fleet:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机号不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 注册号已存在（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 导航数据服务不可用（NAVDATA_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [fleet]
+      operationId: deleteFleetAircraft
+      summary: 停用机号（软删除）
+      description: 将机号状态置为 INACTIVE；历史计划仍保留原注册号展示。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FleetAircraftId'
+      responses:
+        '200':
+          description: 已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 fleet:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机号不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -550,6 +742,14 @@ components:
         minLength: 1
         maxLength: 128
       example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+    FleetAircraftId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^ac_[1-9][0-9]*$'
+        example: ac_1
   schemas:
     FieldIssue:
       type: object
@@ -578,6 +778,92 @@ components:
       required: [message]
       properties:
         message:
+          type: string
+    FleetAircraftStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+    FleetAircraft:
+      type: object
+      required: [id, registration, aircraftTypeId, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          example: ac_1
+        registration:
+          type: string
+          pattern: '^[A-Z0-9-]{2,10}$'
+          example: B-1001
+        aircraftTypeId:
+          type: string
+          example: A320
+        status:
+          $ref: '#/components/schemas/FleetAircraftStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateFleetAircraftRequest:
+      type: object
+      required: [registration, aircraftTypeId]
+      properties:
+        registration:
+          type: string
+          pattern: '^[A-Z0-9-]{2,10}$'
+          example: B-1001
+        aircraftTypeId:
+          type: string
+          minLength: 1
+          maxLength: 16
+          example: A320
+        status:
+          $ref: '#/components/schemas/FleetAircraftStatus'
+    UpdateFleetAircraftRequest:
+      type: object
+      properties:
+        registration:
+          type: string
+          pattern: '^[A-Z0-9-]{2,10}$'
+          example: B-1001
+        aircraftTypeId:
+          type: string
+          minLength: 1
+          maxLength: 16
+          example: A320
+        status:
+          $ref: '#/components/schemas/FleetAircraftStatus'
+    FleetAircraftList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FleetAircraft'
+    FleetAircraftListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/FleetAircraftList'
+        traceId:
+          type: string
+    FleetAircraftResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/FleetAircraft'
+        traceId:
           type: string
     FlightPlanInput:
       type: object

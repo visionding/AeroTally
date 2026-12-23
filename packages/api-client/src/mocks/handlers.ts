@@ -16,12 +16,16 @@ import type {
 } from '../generated/model';
 import type {
   CalculationResultView,
+  CreateFleetAircraftRequest,
   CreateFlightPlanRequest,
+  FleetAircraft,
+  FleetAircraftList,
   FlightPlanDetail,
   FlightPlanInput,
   FlightPlanListItem,
   PlanVersionDetail,
   PlanVersionSummary,
+  UpdateFleetAircraftRequest,
   UpdateFlightPlanRequest,
 } from '../generated/flightplan-model';
 import type {
@@ -39,6 +43,7 @@ import {
   validatePlanInput,
   type MockValidationIssue,
 } from './mock-calculation';
+import { MOCK_FLEET_AIRCRAFT, type MockFleetAircraft } from './fleet-fixtures';
 
 interface DemoMembership {
   membershipId: string;
@@ -211,6 +216,46 @@ function validationError(issues: MockValidationIssue[]) {
     '请求参数校验失败',
     issues.map((issue) => ({ field: issue.field, message: issue.message })),
   );
+}
+
+const mockFleet: MockFleetAircraft[] = MOCK_FLEET_AIRCRAFT.map((item) => ({ ...item }));
+let mockFleetCounter = MOCK_FLEET_AIRCRAFT.length;
+const REGISTRATION_PATTERN = /^[A-Z0-9-]{2,10}$/;
+
+function toFleetAircraft(item: MockFleetAircraft): FleetAircraft {
+  return {
+    id: item.id,
+    registration: item.registration,
+    aircraftTypeId: item.aircraftTypeId,
+    status: item.status,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+function validateFleetRegistration(
+  input: FlightPlanInput,
+  tenantCode: string,
+): MockValidationIssue[] {
+  const registration = input.registration?.trim().toUpperCase();
+  if (!registration) return [];
+  const aircraft = mockFleet.find(
+    (item) =>
+      item.tenantCode === tenantCode &&
+      item.registration === registration &&
+      item.status === 'ACTIVE',
+  );
+  if (!aircraft) {
+    return [{ field: 'registration', message: '机号不存在、未启用或不属于当前租户' }];
+  }
+  if (aircraft.aircraftTypeId.toUpperCase() !== (input.aircraftType ?? '').trim().toUpperCase()) {
+    return [{ field: 'registration', message: '机号与所选机型不匹配' }];
+  }
+  return [];
+}
+
+function validateInputForTenant(input: FlightPlanInput, tenantCode: string): MockValidationIssue[] {
+  return [...validatePlanInput(input), ...validateFleetRegistration(input, tenantCode)];
 }
 
 function normalizeInput(input: FlightPlanInput): FlightPlanInput {
@@ -438,7 +483,7 @@ seedPlan({
     routeMode: 'AIRWAY',
     routeText: 'ZGGG A461 BEMTA ZBAD',
     aircraftType: 'B738',
-    registration: 'B-2002',
+    registration: 'B-2001',
     payloadKg: 14000,
     costIndex: 25,
     cruiseAltitudeFt: 35000,
@@ -504,7 +549,7 @@ seedPlan({
     routeMode: 'AIRWAY',
     routeText: 'ZBAA A593 PUD ZSPD',
     aircraftType: 'B738',
-    registration: 'B-1002',
+    registration: 'B-2001',
     payloadKg: 15000,
     costIndex: 30,
     cruiseAltitudeFt: 33000,
@@ -549,7 +594,7 @@ seedPlan({
     routeMode: 'AIRWAY',
     routeText: 'ZLXY A461 WHA ZSPD',
     aircraftType: 'B738',
-    registration: 'B-2002',
+    registration: 'B-2001',
     payloadKg: 13000,
     costIndex: 30,
     cruiseAltitudeFt: 35000,
@@ -880,6 +925,147 @@ export const handlers = [
     return HttpResponse.json(ok({ items: MOCK_FUEL_POLICIES }));
   }),
 
+  http.get('*/api/v1/fleet/aircraft', ({ request }) => {
+    const auth = authenticate(request, 'fleet:read');
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const typeFilter = (url.searchParams.get('aircraftTypeId') ?? '').trim().toUpperCase();
+    const statusParam = (url.searchParams.get('status') ?? '').trim().toUpperCase();
+    if (statusParam && statusParam !== 'ACTIVE' && statusParam !== 'INACTIVE') {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'status', message: '状态必须为 ACTIVE 或 INACTIVE' },
+      ]);
+    }
+    const items = mockFleet
+      .filter((item) => item.tenantCode === auth.tenantCode)
+      .filter((item) => !typeFilter || item.aircraftTypeId.toUpperCase() === typeFilter)
+      .filter((item) => !statusParam || item.status === statusParam)
+      .sort((a, b) => a.registration.localeCompare(b.registration))
+      .map(toFleetAircraft);
+    return HttpResponse.json(ok<FleetAircraftList>({ items }));
+  }),
+
+  http.post('*/api/v1/fleet/aircraft', async ({ request }) => {
+    const auth = authenticate(request, 'fleet:write');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as CreateFleetAircraftRequest | null;
+    const issues: MockValidationIssue[] = [];
+    const registration = (body?.registration ?? '').trim().toUpperCase();
+    if (!REGISTRATION_PATTERN.test(registration)) {
+      issues.push({
+        field: 'registration',
+        message: '注册号必须为 2–10 位大写字母、数字或连字符',
+      });
+    }
+    const aircraftTypeId = (body?.aircraftTypeId ?? '').trim().toUpperCase();
+    const aircraftType = MOCK_AIRCRAFT_TYPES.find(
+      (item) => item.id.toUpperCase() === aircraftTypeId,
+    );
+    if (!aircraftTypeId || !aircraftType) {
+      issues.push({ field: 'aircraftTypeId', message: '机型不存在' });
+    }
+    const status = (body?.status ?? 'ACTIVE').toUpperCase();
+    if (status !== 'ACTIVE' && status !== 'INACTIVE') {
+      issues.push({ field: 'status', message: '状态必须为 ACTIVE 或 INACTIVE' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (
+      mockFleet.some(
+        (item) => item.tenantCode === auth.tenantCode && item.registration === registration,
+      )
+    ) {
+      return error(409, 'CONFLICT', '机号已存在');
+    }
+    mockFleetCounter += 1;
+    const now = new Date().toISOString();
+    const created: MockFleetAircraft = {
+      id: `ac_${mockFleetCounter}`,
+      tenantCode: auth.tenantCode,
+      registration,
+      aircraftTypeId,
+      status: status as FleetAircraft['status'],
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockFleet.push(created);
+    return HttpResponse.json(ok(toFleetAircraft(created)));
+  }),
+
+  http.patch('*/api/v1/fleet/aircraft/:id', async ({ request, params }) => {
+    const auth = authenticate(request, 'fleet:write');
+    if (!isActor(auth)) return auth;
+    const target = mockFleet.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
+    );
+    if (!target) return error(404, 'NOT_FOUND', '机号不存在');
+    const body = (await request.json().catch(() => null)) as UpdateFleetAircraftRequest | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求参数不能为空' },
+      ]);
+    }
+    const issues: MockValidationIssue[] = [];
+    let registration = target.registration;
+    if (body.registration !== undefined) {
+      registration = body.registration.trim().toUpperCase();
+      if (!REGISTRATION_PATTERN.test(registration)) {
+        issues.push({
+          field: 'registration',
+          message: '注册号必须为 2–10 位大写字母、数字或连字符',
+        });
+      }
+    }
+    let aircraftTypeId = target.aircraftTypeId;
+    if (body.aircraftTypeId !== undefined) {
+      aircraftTypeId = body.aircraftTypeId.trim().toUpperCase();
+      const aircraftType = MOCK_AIRCRAFT_TYPES.find(
+        (item) => item.id.toUpperCase() === aircraftTypeId,
+      );
+      if (!aircraftTypeId || !aircraftType) {
+        issues.push({ field: 'aircraftTypeId', message: '机型不存在' });
+      }
+    }
+    let status = target.status;
+    if (body.status !== undefined) {
+      const nextStatus = body.status.toUpperCase();
+      if (nextStatus !== 'ACTIVE' && nextStatus !== 'INACTIVE') {
+        issues.push({ field: 'status', message: '状态必须为 ACTIVE 或 INACTIVE' });
+      } else {
+        status = nextStatus as FleetAircraft['status'];
+      }
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (
+      mockFleet.some(
+        (item) =>
+          item.tenantCode === auth.tenantCode &&
+          item.id !== target.id &&
+          item.registration === registration,
+      )
+    ) {
+      return error(409, 'CONFLICT', '机号已存在');
+    }
+    target.registration = registration;
+    target.aircraftTypeId = aircraftTypeId;
+    target.status = status;
+    target.updatedAt = new Date().toISOString();
+    return HttpResponse.json(ok(toFleetAircraft(target)));
+  }),
+
+  http.delete('*/api/v1/fleet/aircraft/:id', ({ request, params }) => {
+    const auth = authenticate(request, 'fleet:write');
+    if (!isActor(auth)) return auth;
+    const target = mockFleet.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
+    );
+    if (!target) return error(404, 'NOT_FOUND', '机号不存在');
+    if (target.status !== 'INACTIVE') {
+      target.status = 'INACTIVE';
+      target.updatedAt = new Date().toISOString();
+    }
+    return HttpResponse.json(ok({ message: '机号已停用' }));
+  }),
+
   http.post('*/api/v1/flight-plans/calculate', async ({ request }) => {
     const auth = authenticate(request, 'flightplan:create');
     if (!isActor(auth)) return auth;
@@ -890,7 +1076,7 @@ export const handlers = [
       ]);
     }
     const input = normalizeInput(body.input);
-    const invalid = validatePlanInput(input);
+    const invalid = validateInputForTenant(input, auth.tenantCode);
     if (invalid.length > 0) return validationError(invalid);
     const now = new Date().toISOString();
     const result = buildMockCalculation(input, {
@@ -914,7 +1100,7 @@ export const handlers = [
       ]);
     }
     const input = normalizeInput(body.input);
-    const invalid = validatePlanInput(input);
+    const invalid = validateInputForTenant(input, auth.tenantCode);
     if (invalid.length > 0) return validationError(invalid);
     const keyResult = readIdempotencyKey(request);
     if ('response' in keyResult) return keyResult.response;
@@ -1057,7 +1243,7 @@ export const handlers = [
       ]);
     }
     const input = normalizeInput(body.input);
-    const invalid = validatePlanInput(input);
+    const invalid = validateInputForTenant(input, auth.tenantCode);
     if (invalid.length > 0) return validationError(invalid);
     plan.input = input;
     plan.updatedAt = new Date().toISOString();
@@ -1089,6 +1275,8 @@ export const handlers = [
     if (plan.status === 'ARCHIVED') {
       return error(409, 'CONFLICT', '已归档计划不可重算');
     }
+    const invalid = validateInputForTenant(plan.input, auth.tenantCode);
+    if (invalid.length > 0) return validationError(invalid);
     const keyResult = readIdempotencyKey(request);
     if ('response' in keyResult) return keyResult.response;
     const key = keyResult.key;
