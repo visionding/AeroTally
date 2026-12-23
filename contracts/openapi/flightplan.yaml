@@ -1,0 +1,1185 @@
+openapi: 3.0.3
+info:
+  title: AeroTally Flightplan API
+  description: |
+    航筹 AeroTally 飞行计划契约：预览计算、保存/草稿、计划库、版本快照、重算与 OFP 导出。
+    统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
+    所有演示结果均为非适航/非签派数据，结果 warnings 固定包含 `DEMO_DATA_NOT_FOR_DISPATCH`。
+  version: 0.1.0
+servers:
+  - url: /
+tags:
+  - name: flight-plans
+    description: 飞行计划计算、保存、查询、版本与 OFP
+paths:
+  /api/v1/flight-plans/calculate:
+    post:
+      tags: [flight-plans]
+      operationId: calculateFlightPlanPreview
+      summary: 预览计算（不落库、不扣配额）
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalculateFlightPlanRequest'
+      responses:
+        '200':
+          description: 预览计算结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalculatePreviewResult'
+        '400':
+          description: 输入校验失败（VALIDATION_ERROR）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:create 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 导航数据不可用（NAVDATA_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans:
+    post:
+      tags: [flight-plans]
+      operationId: createFlightPlan
+      summary: 保存草稿或保存并计算
+      description: |
+        `draft=true` 保存草稿（不计算、不扣配额）；否则默认 `calculate=true`，计算结果并持久化 v1，
+        持久化前同步扣减 1 次计算配额。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlightPlanRequest'
+      responses:
+        '200':
+          description: 已创建计划及当前结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightPlanDetailResult'
+        '400':
+          description: 输入校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:create 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 计算配额用尽（QUOTA_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 导航数据或配额服务不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags: [flight-plans]
+      operationId: listFlightPlans
+      summary: 计划库分页查询
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 按计划号/起降机场模糊搜索
+          schema:
+            type: string
+            maxLength: 64
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ALL, DRAFT, CALCULATED, ARCHIVED]
+            default: ALL
+        - name: from
+          in: query
+          required: false
+          description: 创建日期下界（UTC，ISO date）
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: 创建日期上界（UTC，ISO date，含当日）
+          schema:
+            type: string
+            format: date
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [createdAtDesc, etdAsc]
+            default: createdAtDesc
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 飞行计划分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightPlanPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/{id}:
+    get:
+      tags: [flight-plans]
+      operationId: getFlightPlan
+      summary: 计划详情（含当前结果）
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200':
+          description: 计划详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightPlanDetailResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划不存在或无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      tags: [flight-plans]
+      operationId: updateFlightPlan
+      summary: 编辑草稿输入
+      description: 仅 DRAFT 状态可修改输入；CALCULATED / ARCHIVED 返回 409。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFlightPlanRequest'
+      responses:
+        '200':
+          description: 更新后的草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightPlanDetailResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:update 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划不存在或无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 仅草稿可编辑或并发冲突（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [flight-plans]
+      operationId: deleteFlightPlan
+      summary: 删除草稿或归档已计算计划
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200':
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:delete 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划不存在或无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/{id}/recalculate:
+    post:
+      tags: [flight-plans]
+      operationId: recalculateFlightPlan
+      summary: 重新计算并新增版本快照
+      description: DRAFT 计算后进入 CALCULATED（v1）；CALCULATED 版本号 +1。ARCHIVED 返回 409。
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 重算后的计划详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlightPlanDetailResult'
+        '400':
+          description: 输入校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:update 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划不存在或无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 已归档计划不可重算（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 计算配额用尽（QUOTA_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 导航数据或配额服务不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/{id}/versions:
+    get:
+      tags: [flight-plans]
+      operationId: listFlightPlanVersions
+      summary: 版本历史
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200':
+          description: 版本列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划不存在或无权访问
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/{id}/versions/{version}:
+    get:
+      tags: [flight-plans]
+      operationId: getFlightPlanVersion
+      summary: 查看指定版本快照
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: 版本快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionDetailResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划或版本不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/{id}/ofp:
+    get:
+      tags: [flight-plans]
+      operationId: getFlightPlanOfp
+      summary: 导出 OFP（HTML 或 PDF）
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [html, pdf]
+            default: html
+        - name: version
+          in: query
+          required: false
+          description: 省略则导出当前版本
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: OFP 文件流
+          content:
+            text/html:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:export 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计划或版本不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 计划尚未计算，无 OFP 可导出
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    PlanId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^fp_[1-9][0-9]*$'
+        example: fp_1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+  schemas:
+    FieldIssue:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [code, message, details, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldIssue'
+        traceId:
+          type: string
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    FlightPlanInput:
+      type: object
+      required:
+        - origin
+        - destination
+        - etdUtc
+        - routeMode
+        - aircraftType
+        - payloadKg
+        - costIndex
+        - cruiseAltitudeFt
+        - fuelPolicyId
+      properties:
+        origin:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          example: ZSPD
+        destination:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          example: ZBAA
+        etdUtc:
+          type: string
+          format: date-time
+          example: '2026-12-23T08:00:00Z'
+        routeMode:
+          type: string
+          enum: [AIRWAY, GREAT_CIRCLE]
+          default: AIRWAY
+        routeText:
+          type: string
+          maxLength: 1000
+          example: ZSPD A593 PUD ZBAA
+        aircraftType:
+          type: string
+          maxLength: 16
+          example: A320
+        registration:
+          type: string
+          maxLength: 16
+          example: B-1001
+        payloadKg:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000
+          example: 12000
+        costIndex:
+          type: integer
+          minimum: 0
+          maximum: 999
+          default: 30
+          example: 30
+        cruiseAltitudeFt:
+          type: integer
+          minimum: 5000
+          maximum: 45000
+          example: 33000
+        fuelPolicyId:
+          type: string
+          maxLength: 64
+          example: standard-jet
+        extraFuelKg:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000
+          default: 0
+          example: 0
+        alternateIcao:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          example: ZBTJ
+        alternateRadiusNm:
+          type: integer
+          minimum: 50
+          maximum: 500
+          default: 200
+          example: 200
+    CalculateFlightPlanRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+    CreateFlightPlanRequest:
+      type: object
+      required: [input]
+      properties:
+        draft:
+          type: boolean
+          default: false
+        calculate:
+          type: boolean
+          default: true
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+    UpdateFlightPlanRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+    CalculationSummary:
+      type: object
+      required: [distanceNm, flightTimeMin, blockTimeMin, takeoffFuelKg, tripFuelKg, landingFuelKg]
+      properties:
+        distanceNm:
+          type: number
+          example: 593.6
+        flightTimeMin:
+          type: integer
+          example: 88
+        blockTimeMin:
+          type: integer
+          example: 103
+        takeoffFuelKg:
+          type: integer
+          format: int64
+          example: 5436
+        tripFuelKg:
+          type: integer
+          format: int64
+          example: 3185
+        landingFuelKg:
+          type: integer
+          format: int64
+          example: 2101
+    FuelBreakdown:
+      type: object
+      required: [taxiKg, tripKg, contingencyKg, alternateKg, finalReserveKg, extraKg, tankeringKg, takeoffFuelKg, landingFuelKg]
+      properties:
+        taxiKg:
+          type: integer
+          format: int64
+        tripKg:
+          type: integer
+          format: int64
+        contingencyKg:
+          type: integer
+          format: int64
+        alternateKg:
+          type: integer
+          format: int64
+        finalReserveKg:
+          type: integer
+          format: int64
+        extraKg:
+          type: integer
+          format: int64
+        tankeringKg:
+          type: integer
+          format: int64
+        takeoffFuelKg:
+          type: integer
+          format: int64
+        landingFuelKg:
+          type: integer
+          format: int64
+    WeightResult:
+      type: object
+      required:
+        - dowKg
+        - zfwKg
+        - towKg
+        - lwKg
+        - mtowKg
+        - mlwKg
+        - mzfwKg
+        - maxFuelKg
+        - cgStatus
+        - limitsOk
+        - maxPayloadKg
+      properties:
+        dowKg:
+          type: integer
+          format: int64
+        zfwKg:
+          type: integer
+          format: int64
+        towKg:
+          type: integer
+          format: int64
+        lwKg:
+          type: integer
+          format: int64
+        mtowKg:
+          type: integer
+          format: int64
+        mlwKg:
+          type: integer
+          format: int64
+        mzfwKg:
+          type: integer
+          format: int64
+        maxFuelKg:
+          type: integer
+          format: int64
+        cgPct:
+          type: number
+          nullable: true
+        cgStatus:
+          type: string
+          example: NOT_COMPUTED
+        limitsOk:
+          type: boolean
+          example: true
+        limitingFactor:
+          type: string
+          nullable: true
+          enum: [ZFW, MTOW, MLW, MAX_FUEL, RUNWAY]
+        maxPayloadKg:
+          type: integer
+          format: int64
+        takeoffRunway:
+          type: string
+        landingRunway:
+          type: string
+        takeoffRunwayLengthM:
+          type: integer
+        landingRunwayLengthM:
+          type: integer
+        requiredRunwayLengthM:
+          type: integer
+    LegResult:
+      type: object
+      required:
+        - seq
+        - from
+        - to
+        - distanceNm
+        - trueCourseDeg
+        - windDirDeg
+        - windKt
+        - groundSpeedKt
+        - timeMin
+        - fuelKg
+        - altitudeFt
+      properties:
+        seq:
+          type: integer
+        from:
+          type: string
+          example: ZSPD
+        to:
+          type: string
+          example: PUD
+        airway:
+          type: string
+          nullable: true
+          example: A593
+        distanceNm:
+          type: number
+        trueCourseDeg:
+          type: number
+        windDirDeg:
+          type: integer
+        windKt:
+          type: integer
+        groundSpeedKt:
+          type: number
+        timeMin:
+          type: number
+        fuelKg:
+          type: integer
+          format: int64
+        altitudeFt:
+          type: integer
+    AlternateResult:
+      type: object
+      required: [rank, icao, name, distanceNm, weatherOk, score, reason]
+      properties:
+        rank:
+          type: integer
+        icao:
+          type: string
+        name:
+          type: string
+        distanceNm:
+          type: number
+        weatherOk:
+          type: boolean
+        score:
+          type: number
+        reason:
+          type: string
+    StationWeather:
+      type: object
+      required: [stationIcao, kind, raw, issuedAt, validFrom, validTo, source, stale]
+      properties:
+        stationIcao:
+          type: string
+        kind:
+          type: string
+          enum: [METAR, TAF]
+        raw:
+          type: string
+        issuedAt:
+          type: string
+          format: date-time
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        source:
+          type: string
+        stale:
+          type: boolean
+    Notam:
+      type: object
+      required: [id, airportIcao, fir, classification, validFrom, validTo, text, source, stale]
+      properties:
+        id:
+          type: string
+        airportIcao:
+          type: string
+        fir:
+          type: string
+        classification:
+          type: string
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        text:
+          type: string
+        source:
+          type: string
+        stale:
+          type: boolean
+    WeatherBriefing:
+      type: object
+      required: [generatedAt, observedAt, source, stale, stationWeather, notams]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        observedAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+        stale:
+          type: boolean
+        stationWeather:
+          type: array
+          items:
+            $ref: '#/components/schemas/StationWeather'
+        notams:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notam'
+    Warning:
+      type: object
+      required: [code, message, severity]
+      properties:
+        code:
+          type: string
+          example: DEMO_DATA_NOT_FOR_DISPATCH
+        message:
+          type: string
+        severity:
+          type: string
+          enum: [INFO, WARNING, ERROR]
+    CalculationMeta:
+      type: object
+      required: [calculatedAt, navdataCycle, weatherSnapshotAt, stale]
+      properties:
+        version:
+          type: integer
+          nullable: true
+        calculatedAt:
+          type: string
+          format: date-time
+        navdataCycle:
+          type: string
+        weatherSnapshotAt:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+    CalculationResultView:
+      type: object
+      required: [summary, fuel, weight, legs, alternates, weather, warnings, meta]
+      properties:
+        summary:
+          $ref: '#/components/schemas/CalculationSummary'
+        fuel:
+          $ref: '#/components/schemas/FuelBreakdown'
+        weight:
+          $ref: '#/components/schemas/WeightResult'
+        legs:
+          type: array
+          items:
+            $ref: '#/components/schemas/LegResult'
+        alternates:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlternateResult'
+        weather:
+          $ref: '#/components/schemas/WeatherBriefing'
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Warning'
+        meta:
+          $ref: '#/components/schemas/CalculationMeta'
+    CalculationPreview:
+      type: object
+      required: [input, result]
+      properties:
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+        result:
+          $ref: '#/components/schemas/CalculationResultView'
+    FlightPlanDetail:
+      type: object
+      required: [id, planNo, status, version, input, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          example: fp_1
+        planNo:
+          type: string
+          example: FP-20261223-A1B2C3
+        status:
+          type: string
+          enum: [DRAFT, CALCULATED, ARCHIVED]
+        version:
+          type: integer
+          example: 1
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+        result:
+          allOf:
+            - $ref: '#/components/schemas/CalculationResultView'
+          nullable: true
+        createdBy:
+          type: string
+          example: usr_2
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    FlightPlanListItem:
+      type: object
+      required: [id, planNo, origin, destination, aircraftType, etdUtc, status, version, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        planNo:
+          type: string
+        origin:
+          type: string
+        destination:
+          type: string
+        aircraftType:
+          type: string
+        registration:
+          type: string
+          nullable: true
+        etdUtc:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [DRAFT, CALCULATED, ARCHIVED]
+        version:
+          type: integer
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    FlightPlanPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlightPlanListItem'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    PlanVersionSummary:
+      type: object
+      required: [version, calculatedAt, triggerAction, navdataCycle, weatherSnapshotAt]
+      properties:
+        version:
+          type: integer
+        calculatedAt:
+          type: string
+          format: date-time
+        triggeredBy:
+          type: string
+        triggerAction:
+          type: string
+          enum: [CREATE, RECALCULATE]
+        navdataCycle:
+          type: string
+        weatherSnapshotAt:
+          type: string
+          format: date-time
+    PlanVersionDetail:
+      type: object
+      required: [version, calculatedAt, triggerAction, navdataCycle, weatherSnapshotAt, input, result]
+      properties:
+        version:
+          type: integer
+        calculatedAt:
+          type: string
+          format: date-time
+        triggeredBy:
+          type: string
+        triggerAction:
+          type: string
+          enum: [CREATE, RECALCULATE]
+        navdataCycle:
+          type: string
+        weatherSnapshotAt:
+          type: string
+          format: date-time
+        input:
+          $ref: '#/components/schemas/FlightPlanInput'
+        result:
+          $ref: '#/components/schemas/CalculationResultView'
+    CalculatePreviewResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CalculationPreview'
+        traceId:
+          type: string
+    FlightPlanDetailResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/FlightPlanDetail'
+        traceId:
+          type: string
+    FlightPlanPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/FlightPlanPage'
+        traceId:
+          type: string
+    PlanVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanVersionSummary'
+    PlanVersionListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/PlanVersionList'
+        traceId:
+          type: string
+    PlanVersionDetailResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/PlanVersionDetail'
+        traceId:
+          type: string
+    MessageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MessageResponse'
+        traceId:
+          type: string
