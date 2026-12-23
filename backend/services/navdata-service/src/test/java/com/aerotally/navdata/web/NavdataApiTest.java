@@ -98,6 +98,7 @@ class NavdataApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.navdataCycle").value("DEMO-2614"))
                 .andExpect(jsonPath("$.data.aircraftType.id").value("A320"))
                 .andExpect(jsonPath("$.data.fuelPolicy.id").value("standard-jet"))
                 .andExpect(jsonPath("$.data.airports", hasSize(35)))

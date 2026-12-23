@@ -257,12 +257,19 @@ public class NavdataQueryService {
         }
 
         CalcContext context = new CalcContext();
+        context.setNavdataCycle(activeCycleCode());
         context.setAircraftType(toAircraftType(aircraftEntity));
         context.setFuelPolicy(toFuelPolicy(fuelPolicyEntity));
         context.setAirports(new ArrayList<>(airports.values()));
         context.setRoutePoints(new ArrayList<>(routePoints.values()));
         context.setAirways(airways);
         return context;
+    }
+
+    private String activeCycleCode() {
+        List<NavdataCycleEntity> cycles = cycleMapper.selectList(
+                new QueryWrapper<NavdataCycleEntity>().eq("status", "ACTIVE").orderByDesc("effective_from"));
+        return cycles.isEmpty() ? "UNKNOWN" : cycles.get(0).getAiracCode();
     }
 
     private List<AirportData> loadActiveAirports() {
