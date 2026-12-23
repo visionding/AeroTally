@@ -182,8 +182,9 @@ paths:
       operationId: tryConsumeQuota
       summary: 同步扣减一次计算配额
       description: |
-        持久化计算前调用。按租户套餐月额度原子扣减 1 次；同一幂等键重复请求返回首次结果且不重复扣减。
-        额度用尽返回 429 QUOTA_EXCEEDED，配额数据不可用返回 503 QUOTA_UNAVAILABLE。
+        持久化计算前调用。按租户套餐月额度原子扣减 1 次；幂等记录绑定 operation 与 requestHash，
+        相同三元组重放返回首次结果且不重复扣减；相同幂等键但操作或请求摘要不一致返回 409。
+        重放前会重新校验订阅仍为 ACTIVE。额度用尽返回 429 QUOTA_EXCEEDED，配额数据不可用返回 503 QUOTA_UNAVAILABLE。
       security:
         - bearerAuth: []
       requestBody:
@@ -217,8 +218,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 幂等键绑定不匹配或已退款（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: 计算配额已用尽（QUOTA_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 配额服务不可用（QUOTA_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/quota/release:
+    post:
+      tags: [iam-internal]
+      operationId: releaseQuota
+      summary: 释放一次已扣减的计算配额
+      description: |
+        计算或持久化失败时回滚该次扣减。释放请求必须携带与扣减相同的 operation、requestHash 与幂等键；
+        重复释放幂等返回 released=false、duplicate=true，不会重复回退用量。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaReleaseRequest'
+      responses:
+        '200':
+          description: 释放结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaReleaseResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权操作该租户配额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 幂等键绑定不匹配（CONFLICT）
           content:
             application/json:
               schema:
@@ -447,7 +507,7 @@ components:
           type: string
     QuotaConsumeRequest:
       type: object
-      required: [tenantId, units, idempotencyKey]
+      required: [tenantId, units, idempotencyKey, operation, requestHash]
       properties:
         tenantId:
           type: string
@@ -463,6 +523,35 @@ components:
           minLength: 1
           maxLength: 128
           example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+        operation:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{0,63}$'
+          example: CREATE
+        requestHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          example: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    QuotaReleaseRequest:
+      type: object
+      required: [tenantId, idempotencyKey, operation, requestHash]
+      properties:
+        tenantId:
+          type: string
+          pattern: '^tn_[1-9][0-9]*$'
+          example: tn_1
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+        operation:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{0,63}$'
+          example: CREATE
+        requestHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          example: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     QuotaConsume:
       type: object
       required: [allowed, duplicate, used, quota, remaining]
@@ -490,5 +579,36 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/QuotaConsume'
+        traceId:
+          type: string
+    QuotaRelease:
+      type: object
+      required: [released, duplicate, used, quota, remaining]
+      properties:
+        released:
+          type: boolean
+          description: 本次调用是否实际回退了用量
+        duplicate:
+          type: boolean
+          description: 该扣减此前是否已经释放
+        used:
+          type: integer
+          example: 0
+        quota:
+          type: integer
+          example: 100
+        remaining:
+          type: integer
+          example: 100
+    QuotaReleaseResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/QuotaRelease'
         traceId:
           type: string

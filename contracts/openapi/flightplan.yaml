@@ -65,7 +65,9 @@ paths:
       summary: 保存草稿或保存并计算
       description: |
         `draft=true` 保存草稿（不计算、不扣配额）；否则默认 `calculate=true`，计算结果并持久化 v1，
-        持久化前同步扣减 1 次计算配额。
+        计算前同步预扣 1 次计算配额，计算或持久化失败时释放扣减。
+        传入 `Idempotency-Key` 时按租户 + 操作 + 请求摘要持久化幂等结果：相同键与相同请求重放首次结果，
+        相同键但请求不同返回 409。
       security:
         - bearerAuth: []
       parameters:
@@ -97,6 +99,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: 缺少 flightplan:create 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 幂等键已被使用且请求内容不一致（CONFLICT）
           content:
             application/json:
               schema:
@@ -161,6 +169,7 @@ paths:
           schema:
             type: integer
             minimum: 1
+            maximum: 10000
             default: 1
         - name: size
           in: query
@@ -319,7 +328,10 @@ paths:
       tags: [flight-plans]
       operationId: recalculateFlightPlan
       summary: 重新计算并新增版本快照
-      description: DRAFT 计算后进入 CALCULATED（v1）；CALCULATED 版本号 +1。ARCHIVED 返回 409。
+      description: |
+        DRAFT 计算后进入 CALCULATED（v1）；CALCULATED 版本号 +1。ARCHIVED 返回 409。
+        计算前同步预扣 1 次计算配额，计算或持久化失败时释放扣减；传入 `Idempotency-Key` 时
+        相同键与相同请求重放首次结果，相同键但计划或请求不同返回 409。
       security:
         - bearerAuth: []
       parameters:
@@ -357,7 +369,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: 已归档计划不可重算（CONFLICT）
+          description: 已归档计划不可重算或幂等键冲突（CONFLICT）
           content:
             application/json:
               schema:
@@ -532,6 +544,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
+      description: 可选的客户端幂等键；服务端按租户 + 操作 + 请求摘要绑定，不直接作为配额扣减键。
       schema:
         type: string
         minLength: 1
