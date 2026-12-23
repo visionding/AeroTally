@@ -15,6 +15,8 @@ import com.aerotally.flightplan.client.NavdataClient;
 import com.aerotally.flightplan.client.QuotaClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,8 +47,11 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -84,13 +89,14 @@ class FlightPlanApiTest {
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.update("DELETE FROM flight_plan_idempotency");
         jdbcTemplate.update("DELETE FROM flight_plan_snapshot");
         jdbcTemplate.update("DELETE FROM flight_plan");
         when(navdataClient.fetchContext(anyString(), anyString(), anyString(), anyString(), anyList()))
                 .thenReturn(navdataContext());
         when(aeroInfoClient.fetchBriefing(anyList(), anyList(), anyInt(), any()))
                 .thenReturn(aeroBriefing());
-        doNothing().when(quotaClient).consume(anyLong(), anyString());
+        doNothing().when(quotaClient).consume(anyLong(), anyString(), anyString(), anyString());
     }
 
     private static RequestPostProcessor tenantJwt(long tenantId, long userId, List<String> permissions) {
@@ -234,7 +240,8 @@ class FlightPlanApiTest {
                 .andExpect(jsonPath("$.data.result.alternates[0].icao").value("ZBTJ"))
                 .andExpect(jsonPath("$.data.result.meta.navdataCycle").value("DEMO-2614"));
 
-        verify(quotaClient, never()).consume(anyLong(), anyString());
+        verify(quotaClient, never()).consume(anyLong(), anyString(), anyString(), anyString());
+        verify(quotaClient, never()).release(anyLong(), anyString(), anyString(), anyString());
         Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
         assertThat(plans).isZero();
     }
@@ -254,7 +261,16 @@ class FlightPlanApiTest {
                 .andExpect(jsonPath("$.data.result.meta.version").value(1))
                 .andExpect(jsonPath("$.data.result.weather.source").value("MOCK"));
 
-        verify(quotaClient).consume(eq(1L), eq("create-key-1"));
+        ArgumentCaptor<String> quotaKey = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> requestHash = ArgumentCaptor.forClass(String.class);
+        verify(quotaClient).consume(eq(1L), quotaKey.capture(), eq("CREATE"), requestHash.capture());
+        assertThat(quotaKey.getValue()).isNotEqualTo("create-key-1");
+        assertThat(quotaKey.getValue()).matches("^[0-9a-f-]{36}$");
+        assertThat(requestHash.getValue()).matches("^[0-9a-f]{64}$");
+
+        InOrder order = inOrder(quotaClient, navdataClient);
+        order.verify(quotaClient).consume(eq(1L), anyString(), eq("CREATE"), anyString());
+        order.verify(navdataClient).fetchContext(anyString(), anyString(), anyString(), anyString(), anyList());
         String id = firstPlanId();
 
         mockMvc.perform(get("/api/v1/flight-plans").with(dispatcher()))
@@ -293,7 +309,7 @@ class FlightPlanApiTest {
                 .andExpect(jsonPath("$.data.result").doesNotExist())
                 .andReturn();
         String id = extractId(createResult);
-        verify(quotaClient, never()).consume(anyLong(), anyString());
+        verify(quotaClient, never()).consume(anyLong(), anyString(), anyString(), anyString());
 
         mockMvc.perform(get("/api/v1/flight-plans/" + id + "/ofp").with(dispatcher()))
                 .andExpect(status().isConflict())
@@ -314,7 +330,9 @@ class FlightPlanApiTest {
                 .andExpect(jsonPath("$.data.status").value("CALCULATED"))
                 .andExpect(jsonPath("$.data.version").value(1))
                 .andExpect(jsonPath("$.data.result.meta.version").value(1));
-        verify(quotaClient).consume(eq(1L), eq("recalc-v1"));
+        ArgumentCaptor<String> recalcQuotaKey = ArgumentCaptor.forClass(String.class);
+        verify(quotaClient).consume(eq(1L), recalcQuotaKey.capture(), eq("RECALCULATE"), anyString());
+        assertThat(recalcQuotaKey.getValue()).isNotEqualTo("recalc-v1");
 
         mockMvc.perform(post("/api/v1/flight-plans/" + id + "/recalculate")
                         .with(dispatcher())
@@ -392,7 +410,7 @@ class FlightPlanApiTest {
     @Test
     void quotaExceededReturns429WithoutPersistingPlan() throws Exception {
         doThrow(new ApiException(ErrorCode.QUOTA_EXCEEDED, "本月计算配额已用尽"))
-                .when(quotaClient).consume(anyLong(), anyString());
+                .when(quotaClient).consume(anyLong(), anyString(), anyString(), anyString());
 
         mockMvc.perform(post("/api/v1/flight-plans")
                         .with(dispatcher())
@@ -402,6 +420,7 @@ class FlightPlanApiTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("QUOTA_EXCEEDED"));
 
+        verify(navdataClient, never()).fetchContext(anyString(), anyString(), anyString(), anyString(), anyList());
         Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
         assertThat(plans).isZero();
     }
@@ -454,6 +473,166 @@ class FlightPlanApiTest {
                         .content(badRoute))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.details[0].field").value("routeText"));
+    }
+
+    @Test
+    void failedCalculationReleasesConsumedQuotaAndAllowsRetry() throws Exception {
+        when(navdataClient.fetchContext(anyString(), anyString(), anyString(), anyString(), anyList()))
+                .thenThrow(new ApiException(ErrorCode.NAVDATA_UNAVAILABLE, "导航数据服务暂不可用"));
+        String payload = createJson(false, true, null);
+
+        mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "fail-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("NAVDATA_UNAVAILABLE"));
+
+        verify(quotaClient).consume(eq(1L), anyString(), eq("CREATE"), anyString());
+        verify(quotaClient).release(eq(1L), anyString(), eq("CREATE"), anyString());
+        Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
+        assertThat(plans).isZero();
+        Integer ledgerRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM flight_plan_idempotency", Integer.class);
+        assertThat(ledgerRows).isZero();
+
+        doReturn(navdataContext()).when(navdataClient)
+                .fetchContext(anyString(), anyString(), anyString(), anyString(), anyList());
+        mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "fail-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1));
+        verify(quotaClient, times(2)).consume(eq(1L), anyString(), eq("CREATE"), anyString());
+    }
+
+    @Test
+    void createIsIdempotentByKeyAndRejectsPayloadDrift() throws Exception {
+        String payload = createJson(false, true, "B-1001");
+        MvcResult first = mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "create-idem")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andReturn();
+        String id = extractId(first);
+
+        mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "create-idem")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.result.meta.version").value(1));
+
+        verify(quotaClient, times(1)).consume(eq(1L), anyString(), eq("CREATE"), anyString());
+        verify(navdataClient, times(1)).fetchContext(anyString(), anyString(), anyString(), anyString(), anyList());
+        verify(aeroInfoClient, times(1)).fetchBriefing(anyList(), anyList(), anyInt(), any());
+        Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
+        assertThat(plans).isEqualTo(1);
+
+        mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "create-idem")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson(false, true, "B-1002")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        verify(quotaClient, times(1)).consume(eq(1L), anyString(), eq("CREATE"), anyString());
+        Integer plansAfterDrift = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
+        assertThat(plansAfterDrift).isEqualTo(1);
+    }
+
+    @Test
+    void recalculateIsIdempotentAndScopedToPlan() throws Exception {
+        String id = extractId(mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson(true, false, null)))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        mockMvc.perform(post("/api/v1/flight-plans/" + id + "/recalculate")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "recalc-idem"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1));
+
+        mockMvc.perform(post("/api/v1/flight-plans/" + id + "/recalculate")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "recalc-idem"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1));
+
+        mockMvc.perform(get("/api/v1/flight-plans/" + id + "/versions").with(dispatcher()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1));
+        verify(quotaClient, times(1)).consume(eq(1L), anyString(), eq("RECALCULATE"), anyString());
+
+        String otherId = extractId(mockMvc.perform(post("/api/v1/flight-plans")
+                        .with(dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson(true, false, null)))
+                .andExpect(status().isOk())
+                .andReturn());
+        mockMvc.perform(post("/api/v1/flight-plans/" + otherId + "/recalculate")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "recalc-idem"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        mockMvc.perform(get("/api/v1/flight-plans/" + otherId).with(dispatcher()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.version").value(0));
+        verify(quotaClient, times(1)).consume(eq(1L), anyString(), eq("RECALCULATE"), anyString());
+
+        mockMvc.perform(post("/api/v1/flight-plans/" + id + "/recalculate")
+                        .with(dispatcher())
+                        .header("Idempotency-Key", "recalc-next"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(2));
+    }
+
+    @Test
+    void listPaginationIsBounded() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(post("/api/v1/flight-plans")
+                            .with(dispatcher())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(createJson(false, true, "B-1001")))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(get("/api/v1/flight-plans").with(dispatcher())
+                        .param("page", "1").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.items.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/flight-plans").with(dispatcher())
+                        .param("page", "2").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.items.length()").value(1));
+
+        mockMvc.perform(get("/api/v1/flight-plans").with(dispatcher())
+                        .param("page", "10001").param("size", "20"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(get("/api/v1/flight-plans").with(dispatcher())
+                        .param("page", "1").param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     private String firstPlanId() {

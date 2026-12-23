@@ -22,25 +22,46 @@ public class QuotaClient {
         this.restClient = restClient;
     }
 
-    public void consume(long tenantId, String idempotencyKey) {
+    public void consume(long tenantId, String quotaKey, String operation, String requestHash) {
+        post("/internal/v1/quota/try-consume", tenantId, quotaKey, operation, requestHash, QuotaConsumeDto.class);
+    }
+
+    public void release(long tenantId, String quotaKey, String operation, String requestHash) {
+        post("/internal/v1/quota/release", tenantId, quotaKey, operation, requestHash, QuotaReleaseDto.class);
+    }
+
+    private <T> void post(String uri, long tenantId, String quotaKey, String operation, String requestHash,
+                          Class<T> dataType) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("tenantId", "tn_" + tenantId);
-        body.put("units", 1);
-        body.put("idempotencyKey", idempotencyKey);
+        if ("/internal/v1/quota/try-consume".equals(uri)) {
+            body.put("units", 1);
+        }
+        body.put("idempotencyKey", quotaKey);
+        body.put("operation", operation);
+        body.put("requestHash", requestHash);
         try {
-            Envelope<QuotaConsumeDto> response = restClient.post()
-                    .uri("/internal/v1/quota/try-consume")
+            Envelope<T> response = restClient.post()
+                    .uri(uri)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve()
                     .body(new ParameterizedTypeReference<>() {
                     });
-            if (response == null || response.data() == null || !Boolean.TRUE.equals(response.data().allowed())) {
+            if (response == null || response.data() == null) {
+                throw new ApiException(ErrorCode.QUOTA_UNAVAILABLE, "配额服务暂不可用，请稍后重试");
+            }
+            if (response.data() instanceof QuotaConsumeDto consume
+                    && !Boolean.TRUE.equals(consume.allowed())) {
                 throw new ApiException(ErrorCode.QUOTA_UNAVAILABLE, "配额服务暂不可用，请稍后重试");
             }
         } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().value() == 429) {
+            int status = ex.getStatusCode().value();
+            if (status == 429) {
                 throw new ApiException(ErrorCode.QUOTA_EXCEEDED, "本月计算配额已用尽");
+            }
+            if (status == 409) {
+                throw new ApiException(ErrorCode.CONFLICT, "配额幂等请求冲突");
             }
             throw new ApiException(ErrorCode.QUOTA_UNAVAILABLE, "配额服务暂不可用，请稍后重试");
         } catch (ResourceAccessException ex) {
@@ -52,5 +73,8 @@ public class QuotaClient {
     }
 
     private record QuotaConsumeDto(boolean allowed, boolean duplicate, int used, int quota, int remaining) {
+    }
+
+    private record QuotaReleaseDto(boolean released, boolean duplicate, int used, int quota, int remaining) {
     }
 }

@@ -10,6 +10,7 @@ import com.aerotally.common.security.tenant.TenantContext;
 import com.aerotally.flightplan.client.QuotaClient;
 import com.aerotally.flightplan.domain.entity.FlightPlanEntity;
 import com.aerotally.flightplan.domain.entity.FlightPlanSnapshotEntity;
+import com.aerotally.flightplan.domain.mapper.FlightPlanIdempotencyMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanSnapshotMapper;
 import com.aerotally.flightplan.generated.model.CalculationPreview;
@@ -26,8 +27,11 @@ import com.aerotally.flightplan.generated.model.PlanVersionSummary;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -36,10 +40,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -47,14 +54,19 @@ import java.util.UUID;
 @Service
 public class FlightPlanService {
 
+    private static final Logger log = LoggerFactory.getLogger(FlightPlanService.class);
+
     private static final String ID_PREFIX = "fp";
     private static final String TRIGGER_CREATE = "CREATE";
     private static final String TRIGGER_RECALCULATE = "RECALCULATE";
+    private static final int MAX_PAGE = 10000;
+    private static final int MAX_PAGE_SIZE = 100;
     private static final DateTimeFormatter PLAN_DATE = DateTimeFormatter.ofPattern("yyyyMMdd")
             .withZone(ZoneOffset.UTC);
 
     private final FlightPlanMapper planMapper;
     private final FlightPlanSnapshotMapper snapshotMapper;
+    private final FlightPlanIdempotencyMapper idempotencyMapper;
     private final CalculationService calculationService;
     private final QuotaClient quotaClient;
     private final ObjectMapper objectMapper;
@@ -63,12 +75,14 @@ public class FlightPlanService {
 
     public FlightPlanService(FlightPlanMapper planMapper,
                              FlightPlanSnapshotMapper snapshotMapper,
+                             FlightPlanIdempotencyMapper idempotencyMapper,
                              CalculationService calculationService,
                              QuotaClient quotaClient,
                              ObjectMapper objectMapper,
                              TransactionTemplate transactionTemplate) {
         this.planMapper = planMapper;
         this.snapshotMapper = snapshotMapper;
+        this.idempotencyMapper = idempotencyMapper;
         this.calculationService = calculationService;
         this.quotaClient = quotaClient;
         this.objectMapper = objectMapper;
@@ -92,27 +106,68 @@ public class FlightPlanService {
         if (request == null || request.getInput() == null) {
             throw validation("input", "计算输入不能为空");
         }
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = sha256(writeJson(request));
+        if (normalizedKey != null) {
+            FlightPlanDetail replay = findReplay(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash);
+            if (replay != null) {
+                return replay;
+            }
+        }
         boolean draft = Boolean.TRUE.equals(request.getDraft())
                 || Boolean.FALSE.equals(request.getCalculate());
         if (draft) {
             FlightPlanInput input = calculationService.normalizeAndValidateDraftInput(request.getInput(), actor.tenantId());
             String inputJson = writeJson(input);
-            FlightPlanEntity plan = transactionTemplate.execute(status -> {
-                FlightPlanEntity entity = insertPlan(actor, input, inputJson, "DRAFT", 0);
-                return entity;
-            });
-            return toDetail(plan, null);
+            try {
+                return transactionTemplate.execute(status -> {
+                    FlightPlanEntity entity = insertPlan(actor, input, inputJson, "DRAFT", 0);
+                    FlightPlanDetail detail = toDetail(entity, null);
+                    if (normalizedKey != null) {
+                        insertIdempotency(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash,
+                                entity.getId(), detail);
+                    }
+                    return detail;
+                });
+            } catch (DataIntegrityViolationException ex) {
+                if (normalizedKey != null) {
+                    FlightPlanDetail replay = findReplay(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash);
+                    if (replay != null) {
+                        return replay;
+                    }
+                }
+                throw ex;
+            }
         }
-        CalculationService.PreparedCalculation prepared = calculationService.prepare(request.getInput(), actor.tenantId());
-        String inputJson = writeJson(prepared.input());
-        quotaClient.consume(actor.tenantId(), keyOrRandom(idempotencyKey));
-        String resultJson = writeJson(calculationService.withVersion(prepared.result(), 1));
-        FlightPlanEntity plan = transactionTemplate.execute(status -> {
-            FlightPlanEntity entity = insertPlan(actor, prepared.input(), inputJson, "CALCULATED", 1);
-            insertSnapshot(entity, actor, 1, TRIGGER_CREATE, inputJson, resultJson, prepared.result());
-            return entity;
-        });
-        return toDetail(plan, findSnapshot(plan.getId(), 1));
+        // Local, cheap validation happens before quota pre-deduction; upstream calls and calculation happen after.
+        FlightPlanInput normalizedInput = calculationService.normalizeAndValidateDraftInput(
+                request.getInput(), actor.tenantId());
+        String quotaKey = UUID.randomUUID().toString();
+        quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_CREATE, requestHash);
+        try {
+            CalculationService.PreparedCalculation prepared = calculationService.prepare(normalizedInput, actor.tenantId());
+            String inputJson = writeJson(prepared.input());
+            String resultJson = writeJson(calculationService.withVersion(prepared.result(), 1));
+            return transactionTemplate.execute(status -> {
+                FlightPlanEntity entity = insertPlan(actor, prepared.input(), inputJson, "CALCULATED", 1);
+                insertSnapshot(entity, actor, 1, TRIGGER_CREATE, inputJson, resultJson, prepared.result());
+                FlightPlanDetail detail = toDetail(entity, findSnapshot(entity.getId(), 1));
+                if (normalizedKey != null) {
+                    insertIdempotency(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash,
+                            entity.getId(), detail);
+                }
+                return detail;
+            });
+        } catch (RuntimeException ex) {
+            releaseQuotaQuietly(actor.tenantId(), quotaKey, TRIGGER_CREATE, requestHash);
+            if (normalizedKey != null) {
+                FlightPlanDetail replay = findReplay(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash);
+                if (replay != null) {
+                    return replay;
+                }
+            }
+            throw ex;
+        }
     }
 
     public FlightPlanDetail updateDraft(String publicId, FlightPlanInput rawInput) {
@@ -136,28 +191,53 @@ public class FlightPlanService {
     public FlightPlanDetail recalculate(String publicId, String idempotencyKey) {
         Actor actor = requireActor();
         FlightPlanEntity plan = findPlan(publicId, actor.tenantId());
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = sha256(TRIGGER_RECALCULATE + "|" + plan.getPublicId() + "|" + plan.getInputJson());
+        if (normalizedKey != null) {
+            FlightPlanDetail replay = findReplay(actor.tenantId(), TRIGGER_RECALCULATE, normalizedKey, requestHash);
+            if (replay != null) {
+                return replay;
+            }
+        }
         if ("ARCHIVED".equals(plan.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "已归档计划不可重算");
         }
         FlightPlanInput input = readJson(plan.getInputJson(), FlightPlanInput.class);
-        CalculationService.PreparedCalculation prepared = calculationService.prepare(input, actor.tenantId());
-        quotaClient.consume(actor.tenantId(), keyOrRandom(idempotencyKey));
+        calculationService.normalizeAndValidateDraftInput(input, actor.tenantId());
         int previousVersion = plan.getCurrentVersion() == null ? 0 : plan.getCurrentVersion();
         int nextVersion = previousVersion + 1;
-        String inputJson = writeJson(prepared.input());
-        String resultJson = writeJson(calculationService.withVersion(prepared.result(), nextVersion));
-        FlightPlanEntity updated = transactionTemplate.execute(status -> {
-            int promoted = planMapper.promoteCalculated(plan.getId(), actor.tenantId(), nextVersion,
-                    previousVersion, Instant.now());
-            if (promoted == 0) {
-                throw new ApiException(ErrorCode.CONFLICT, "计划状态已变化，请刷新后重试");
+        String quotaKey = UUID.randomUUID().toString();
+        quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_RECALCULATE, requestHash);
+        try {
+            CalculationService.PreparedCalculation prepared = calculationService.prepare(input, actor.tenantId());
+            String inputJson = writeJson(prepared.input());
+            String resultJson = writeJson(calculationService.withVersion(prepared.result(), nextVersion));
+            return transactionTemplate.execute(status -> {
+                int promoted = planMapper.promoteCalculated(plan.getId(), actor.tenantId(), nextVersion,
+                        previousVersion, Instant.now());
+                if (promoted == 0) {
+                    throw new ApiException(ErrorCode.CONFLICT, "计划状态已变化，请刷新后重试");
+                }
+                insertSnapshot(plan, actor, nextVersion, TRIGGER_RECALCULATE, inputJson, resultJson, prepared.result());
+                FlightPlanEntity refreshed = planMapper.selectById(plan.getId());
+                refreshed.setInputJson(inputJson);
+                FlightPlanDetail detail = toDetail(refreshed, findSnapshot(refreshed.getId(), nextVersion));
+                if (normalizedKey != null) {
+                    insertIdempotency(actor.tenantId(), TRIGGER_RECALCULATE, normalizedKey, requestHash,
+                            plan.getId(), detail);
+                }
+                return detail;
+            });
+        } catch (RuntimeException ex) {
+            releaseQuotaQuietly(actor.tenantId(), quotaKey, TRIGGER_RECALCULATE, requestHash);
+            if (normalizedKey != null) {
+                FlightPlanDetail replay = findReplay(actor.tenantId(), TRIGGER_RECALCULATE, normalizedKey, requestHash);
+                if (replay != null) {
+                    return replay;
+                }
             }
-            insertSnapshot(plan, actor, nextVersion, TRIGGER_RECALCULATE, inputJson, resultJson, prepared.result());
-            FlightPlanEntity refreshed = planMapper.selectById(plan.getId());
-            refreshed.setInputJson(inputJson);
-            return refreshed;
-        });
-        return toDetail(updated, findSnapshot(updated.getId(), nextVersion));
+            throw ex;
+        }
     }
 
     public FlightPlanPage list(String q, String status, LocalDate from, LocalDate to,
@@ -165,8 +245,11 @@ public class FlightPlanService {
         Actor actor = requireActor();
         int pageNo = page == null ? 1 : page;
         int pageSize = size == null ? 20 : size;
-        if (pageNo < 1 || pageSize < 1 || pageSize > 100) {
-            throw validation("page", "分页参数无效");
+        if (pageNo < 1 || pageNo > MAX_PAGE) {
+            throw validation("page", "page 必须在 1.." + MAX_PAGE + " 之间");
+        }
+        if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+            throw validation("size", "size 必须在 1.." + MAX_PAGE_SIZE + " 之间");
         }
         String statusFilter = status == null ? "ALL" : status.trim().toUpperCase(Locale.ROOT);
         if (!List.of("ALL", "DRAFT", "CALCULATED", "ARCHIVED").contains(statusFilter)) {
@@ -179,35 +262,25 @@ public class FlightPlanService {
         if (!List.of("createdAtDesc", "etdAsc").contains(sortValue)) {
             throw validation("sort", "排序参数无效");
         }
-        QueryWrapper<FlightPlanEntity> query = new QueryWrapper<>();
-        query.eq("tenant_id", actor.tenantId()).eq("deleted", false);
-        if (!"ALL".equals(statusFilter)) {
-            query.eq("status", statusFilter);
-        }
-        if (q != null && !q.isBlank()) {
-            String like = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
-            query.apply("(LOWER(plan_no) LIKE {0} OR LOWER(origin_icao) LIKE {0} OR LOWER(destination_icao) LIKE {0})", like);
-        }
-        if (from != null) {
-            query.ge("created_at", from.atStartOfDay(ZoneOffset.UTC).toInstant());
-        }
-        if (to != null) {
-            query.lt("created_at", to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
-        }
-        if ("etdAsc".equals(sortValue)) {
-            query.orderByAsc("etd_utc").orderByDesc("id");
-        } else {
-            query.orderByDesc("created_at").orderByDesc("id");
-        }
-        List<FlightPlanEntity> all = planMapper.selectList(query);
+        Long count = planMapper.selectCount(listFilter(actor, statusFilter, q, from, to));
+        long total = count == null ? 0 : count;
         long offset = (long) (pageNo - 1) * pageSize;
-        int start = (int) Math.min(offset, all.size());
-        int end = (int) Math.min((long) start + pageSize, all.size());
+        List<FlightPlanEntity> rows = List.of();
+        if (offset < total) {
+            QueryWrapper<FlightPlanEntity> listQuery = listFilter(actor, statusFilter, q, from, to);
+            if ("etdAsc".equals(sortValue)) {
+                listQuery.orderByAsc("etd_utc").orderByDesc("id");
+            } else {
+                listQuery.orderByDesc("created_at").orderByDesc("id");
+            }
+            listQuery.last("OFFSET " + offset + " ROWS FETCH NEXT " + pageSize + " ROWS ONLY");
+            rows = planMapper.selectList(listQuery);
+        }
         FlightPlanPage result = new FlightPlanPage();
-        result.setItems(all.subList(start, end).stream().map(this::toListItem).toList());
+        result.setItems(rows.stream().map(this::toListItem).toList());
         result.setPage(pageNo);
         result.setSize(pageSize);
-        result.setTotal((long) all.size());
+        result.setTotal(total);
         return result;
     }
 
@@ -302,6 +375,26 @@ public class FlightPlanService {
         throw new ApiException(ErrorCode.CONFLICT, "已归档计划不可再次删除");
     }
 
+    private QueryWrapper<FlightPlanEntity> listFilter(Actor actor, String statusFilter,
+                                                      String q, LocalDate from, LocalDate to) {
+        QueryWrapper<FlightPlanEntity> query = new QueryWrapper<>();
+        query.eq("tenant_id", actor.tenantId()).eq("deleted", false);
+        if (!"ALL".equals(statusFilter)) {
+            query.eq("status", statusFilter);
+        }
+        if (q != null && !q.isBlank()) {
+            String like = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+            query.apply("(LOWER(plan_no) LIKE {0} OR LOWER(origin_icao) LIKE {0} OR LOWER(destination_icao) LIKE {0})", like);
+        }
+        if (from != null) {
+            query.ge("created_at", from.atStartOfDay(ZoneOffset.UTC).toInstant());
+        }
+        if (to != null) {
+            query.lt("created_at", to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
+        }
+        return query;
+    }
+
     private FlightPlanEntity insertPlan(Actor actor, FlightPlanInput input, String inputJson,
                                         String status, int currentVersion) {
         Instant now = Instant.now();
@@ -348,6 +441,31 @@ public class FlightPlanService {
                 ? Instant.now() : result.getMeta().getCalculatedAt().toInstant());
         snapshot.setCreatedAt(Instant.now());
         snapshotMapper.insert(snapshot);
+    }
+
+    private void insertIdempotency(long tenantId, String operation, String key, String requestHash,
+                                   long planId, FlightPlanDetail detail) {
+        idempotencyMapper.insert(tenantId, operation, key, requestHash, planId, writeJson(detail));
+    }
+
+    private FlightPlanDetail findReplay(long tenantId, String operation, String key, String requestHash) {
+        FlightPlanIdempotencyMapper.IdempotencyRecord existing =
+                idempotencyMapper.find(tenantId, operation, key);
+        if (existing == null) {
+            return null;
+        }
+        if (!existing.requestHash().equals(requestHash)) {
+            throw new ApiException(ErrorCode.CONFLICT, "幂等键已被使用且请求内容不一致");
+        }
+        return readJson(existing.responseJson(), FlightPlanDetail.class);
+    }
+
+    private void releaseQuotaQuietly(long tenantId, String quotaKey, String operation, String requestHash) {
+        try {
+            quotaClient.release(tenantId, quotaKey, operation, requestHash);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to release quota reservation {} for tenant {}", quotaKey, tenantId, ex);
+        }
     }
 
     private FlightPlanEntity findPlan(String publicId, long tenantId) {
@@ -451,8 +569,25 @@ public class FlightPlanService {
         return "FP-" + PLAN_DATE.format(now) + "-" + random;
     }
 
-    private static String keyOrRandom(String idempotencyKey) {
-        return idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey;
+    private static String normalizeIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        String trimmed = idempotencyKey.trim();
+        if (trimmed.length() > 128) {
+            throw validation("Idempotency-Key", "Idempotency-Key 最长为 128 字符");
+        }
+        return trimmed;
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private static Actor requireActor() {
