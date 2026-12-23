@@ -61,11 +61,11 @@ check 'git[[:space:]]+reset[[:space:]]+--hard' 'git reset --hard'
 check 'git[[:space:]]+clean[[:space:]].*-[A-Za-z]*f' 'git clean -f'
 
 if grep -Eqi 'git[[:space:]]+push' <<<"$cmd"; then
-  if grep -Eqi '(^|[^[:alnum:]_-])(main|master)([^[:alnum:]_-]|$)' <<<"$cmd"; then
-    reasons+=('git push to protected branch (main/master)')
+  if grep -Eqi '(^|[^[:alnum:]_-])(main|master|develop)([^[:alnum:]_-]|$)' <<<"$cmd"; then
+    reasons+=('git push to protected branch (main/master/develop)')
   else
     cur="$(git -C "$root" symbolic-ref --short -q HEAD 2>/dev/null || true)"
-    if [ "$cur" = "main" ] || [ "$cur" = "master" ]; then
+    if [ "$cur" = "main" ] || [ "$cur" = "master" ] || [ "$cur" = "develop" ]; then
       reasons+=("git push while on protected branch ($cur)")
     fi
   fi
