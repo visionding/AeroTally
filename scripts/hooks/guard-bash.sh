@@ -71,6 +71,63 @@ if grep -Eqi 'git[[:space:]]+push' <<<"$cmd"; then
   fi
 fi
 
+# --- commit message convention ---
+if grep -Eq 'git[[:space:]].*commit([[:space:]]|$)' <<<"$cmd"; then
+  commit_error=""
+  if ! commit_error="$(python3 - "$cmd" <<'PY'
+import re
+import sys
+
+cmd = sys.argv[1]
+if re.search(r'(^|\s)--no-edit(\s|$)', cmd):
+    sys.exit(0)
+
+message = None
+heredoc = re.search(r"<<-?\s*'?\"?([A-Za-z0-9_]+)'?\"?\s*\n(.*?)\n\1(?:\s|\)|$)", cmd, re.S)
+if heredoc:
+    message = heredoc.group(2)
+else:
+    parts = re.findall(
+        r"(?:^|\s)(?:-[A-Za-z]*m|--message)(?:=|\s+)(?:\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'|([^\s]+))",
+        cmd,
+    )
+    for quoted, single, bare in parts:
+        value = quoted or single or bare
+        value = value.replace("\\n", "\n").replace('\\"', '"').replace("\\'", "'")
+        if value:
+            message = value if message is None else message + "\n" + value
+
+if not message:
+    sys.exit(0)
+
+subject = next((line.strip() for line in message.splitlines() if line.strip()), "")
+allowed_scopes = {
+    "gateway", "iam", "navdata", "aero-info", "flightplan", "common",
+    "admin", "saas", "contracts", "infra", "docs",
+}
+allowed_types = {
+    "feat", "fix", "docs", "refactor", "test", "perf", "build", "ci", "chore", "revert",
+}
+match = re.match(r"^([a-z]+)(?:\(([a-z0-9-]+)\))?(!)?: (.+)$", subject)
+if not match:
+    print("commit message must match '<type>(<scope>): <subject>' (e.g. 'feat(iam): add login')")
+    sys.exit(1)
+commit_type, scope = match.group(1), match.group(2)
+if commit_type not in allowed_types:
+    print(f"commit type '{commit_type}' is not allowed; use one of: {', '.join(sorted(allowed_types))}")
+    sys.exit(1)
+if scope and scope not in allowed_scopes:
+    print(f"commit scope '{scope}' is not allowed; use one of: {', '.join(sorted(allowed_scopes))}")
+    sys.exit(1)
+if commit_type in {"feat", "fix"} and not scope:
+    print(f"commit type '{commit_type}' requires a scope from: {', '.join(sorted(allowed_scopes))}")
+    sys.exit(1)
+PY
+)"; then
+    reasons+=("${commit_error:-invalid commit message}")
+  fi
+fi
+
 # --- build / release / deploy ---
 check '(^|[;&|[:space:]])(\./)?mvnw?[[:space:]].*(deploy|release:perform|release:prepare)' 'maven deploy/release'
 check '(^|[;&|[:space:]])(docker|podman)[[:space:]]+push([[:space:]]|$)' 'image push'

@@ -43,6 +43,10 @@ blocked_cmds=(
   'git push origin main'
   'git commit --no-verify -m test'
   'git commit -n -m test'
+  "git commit -m 'feat: missing scope'"
+  "git commit -m 'fix(unknown): invalid scope'"
+  "git commit -m 'feat(frontend): invalid scope'"
+  "git commit -m 'not a conventional commit'"
   'rm -rf /'
   'rm -rf .git'
   'git reset --hard HEAD~1'
@@ -67,6 +71,11 @@ allowed_cmds=(
   'git status'
   'git push origin feature/x'
   'git push origin feature/main-fix'
+  "git commit -m 'feat(iam): add tenant switch'"
+  "git commit -m 'fix(aero-info): fix notam parser'"
+  "git commit -m 'feat(flightplan)!: change calc input'"
+  "git commit -m 'docs: update guide'"
+  "git commit -m 'chore(infra): update hooks'"
   'mvn test'
   'pnpm test'
   'echo DROP TABLE example'
@@ -127,7 +136,7 @@ done
 # ---------------- session-start -------------------------------------------
 out="$(printf '{}' | CLAUDE_PROJECT_DIR="$ROOT" "$HOOKS/session-start.sh" 2>"$TMP/stderr")"
 rc=$?
-if [ "$rc" -eq 0 ] && grep -q '\[AeroTally\] session context' <<<"$out" && grep -q 'skills/backend' <<<"$out"; then
+if [ "$rc" -eq 0 ] && grep -q '\[AeroTally\] session context' <<<"$out" && grep -q 'skills/backend' <<<"$out" && grep -q 'skills/project' <<<"$out" && grep -q 'workflow skills' <<<"$out"; then
   pass=$((pass + 1))
 else
   fail=$((fail + 1))
