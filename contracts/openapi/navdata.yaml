@@ -562,8 +562,11 @@ components:
             maxLength: 8
     CalcContext:
       type: object
-      required: [aircraftType, fuelPolicy, airports, routePoints, airways]
+      required: [aircraftType, fuelPolicy, airports, routePoints, airways, navdataCycle]
       properties:
+        navdataCycle:
+          type: string
+          example: DEMO-2614
         aircraftType:
           $ref: '#/components/schemas/AircraftType'
         fuelPolicy:

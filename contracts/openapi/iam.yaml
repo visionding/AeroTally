@@ -12,6 +12,8 @@ tags:
     description: 登录、租户选择、令牌刷新与注销
   - name: me
     description: 当前登录用户与权限
+  - name: iam-internal
+    description: 服务间内部接口（网关拒绝外网访问）
 paths:
   /api/v1/auth/login:
     post:
@@ -170,6 +172,59 @@ paths:
                 $ref: '#/components/schemas/MeResult'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/quota/try-consume:
+    post:
+      tags: [iam-internal]
+      operationId: tryConsumeQuota
+      summary: 同步扣减一次计算配额
+      description: |
+        持久化计算前调用。按租户套餐月额度原子扣减 1 次；同一幂等键重复请求返回首次结果且不重复扣减。
+        额度用尽返回 429 QUOTA_EXCEEDED，配额数据不可用返回 503 QUOTA_UNAVAILABLE。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotaConsumeRequest'
+      responses:
+        '200':
+          description: 扣减结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaConsumeResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权操作该租户配额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 计算配额已用尽（QUOTA_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 配额服务不可用（QUOTA_UNAVAILABLE）
           content:
             application/json:
               schema:
@@ -388,5 +443,52 @@ components:
           example: success
         data:
           $ref: '#/components/schemas/MessageResponse'
+        traceId:
+          type: string
+    QuotaConsumeRequest:
+      type: object
+      required: [tenantId, units, idempotencyKey]
+      properties:
+        tenantId:
+          type: string
+          pattern: '^tn_[1-9][0-9]*$'
+          example: tn_1
+        units:
+          type: integer
+          minimum: 1
+          maximum: 1
+          example: 1
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+    QuotaConsume:
+      type: object
+      required: [allowed, duplicate, used, quota, remaining]
+      properties:
+        allowed:
+          type: boolean
+        duplicate:
+          type: boolean
+        used:
+          type: integer
+          example: 3
+        quota:
+          type: integer
+          example: 100
+        remaining:
+          type: integer
+          example: 97
+    QuotaConsumeResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/QuotaConsume'
         traceId:
           type: string

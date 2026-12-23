@@ -70,4 +70,27 @@ export default defineConfig({
       },
     },
   },
+  flightplan: {
+    input: {
+      target: '../../contracts/openapi/flightplan.yaml',
+    },
+    output: {
+      mode: 'tags-split',
+      target: './src/generated/flightplan.ts',
+      schemas: './src/generated/flightplan-model',
+      client: 'react-query',
+      httpClient: 'axios',
+      mock: {
+        type: 'msw',
+        delay: 250,
+        useExamples: true,
+      },
+      override: {
+        mutator: {
+          path: './src/http-client.ts',
+          name: 'customInstance',
+        },
+      },
+    },
+  },
 });
