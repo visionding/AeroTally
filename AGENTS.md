@@ -60,6 +60,7 @@ Monorepo: `backend/` (Java 21 + Maven) · `frontend/admin` (React + Semi Design)
   - `release/<version>`：从 `develop` 拉出，验收通过后同时合并到 `main` 与 `develop`，并在 `main` 打 tag。
   - `hotfix/<topic>`：从 `main` 拉出，修复后同时合并到 `main` 与 `develop`。
 - 禁止直接 push `main` / `develop`，必须通过 PR 合并；合并前通过 `make verify-fast` 与 CI。
+- PR 合并统一使用 **Rebase and merge**（`gh pr merge --rebase`），本地维护可用 `git merge --ff-only`；禁止创建 merge commit 或使用 squash merge，保持 `develop` 线性历史。
 - 新功能分支以 `develop` 为基线；仓库尚未创建 `develop` 时，先由维护者创建并设为 GitHub 默认分支。
 
 ## Do not
