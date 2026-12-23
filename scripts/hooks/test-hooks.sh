@@ -41,6 +41,7 @@ blocked_cmds=(
   'git push --force origin feature/x'
   'git push -f origin feature/x'
   'git push origin main'
+  'git push origin develop'
   'git commit --no-verify -m test'
   'git commit -n -m test'
   "git commit -m 'feat: missing scope'"
@@ -71,6 +72,7 @@ allowed_cmds=(
   'git status'
   'git push origin feature/x'
   'git push origin feature/main-fix'
+  'git push origin feature/develop-fix'
   "git commit -m 'feat(iam): add tenant switch'"
   "git commit -m 'fix(aero-info): fix notam parser'"
   "git commit -m 'feat(flightplan)!: change calc input'"
