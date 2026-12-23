@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { logout, refreshSession, setAccessToken, type MeResponse } from '@aerotally/api-client';
+import { queryClient } from '@/lib/query-client';
 
 export type AuthStatus = 'loading' | 'anonymous' | 'authenticated';
 
@@ -24,11 +25,14 @@ export const useAuthStore = create<AuthState>()((set) => ({
   me: null,
 
   setSession: (session) => {
+    // Tenant-scoped queries must never leak across identities in the shared cache.
+    queryClient.clear();
     setAccessToken(session.accessToken);
     set({ status: 'authenticated', me: session.me });
   },
 
   markAnonymous: () => {
+    queryClient.clear();
     setAccessToken(null);
     set({ status: 'anonymous', me: null });
   },
