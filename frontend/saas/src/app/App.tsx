@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
+import { FleetPage } from '@/pages/FleetPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NavdataPage } from '@/pages/NavdataPage';
 import { NewPlanPage } from '@/pages/NewPlanPage';
@@ -112,6 +113,14 @@ export function App(): JSX.Element {
           element={
             <PermissionRoute permission="flightplan:update">
               <NewPlanPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/fleet"
+          element={
+            <PermissionRoute permission="fleet:read">
+              <FleetPage />
             </PermissionRoute>
           }
         />

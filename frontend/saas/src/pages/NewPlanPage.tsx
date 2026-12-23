@@ -28,6 +28,7 @@ import {
   createFlightPlan,
   getFlightPlan,
   listAircraftTypes,
+  listFleetAircraft,
   listFuelPolicies,
   recalculateFlightPlan,
   updateFlightPlan,
@@ -52,6 +53,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { extractApiError } from '@/lib/api-error';
 import { formatFt, formatKg, formatKt, formatMin, formatUtc, nextWholeHourUtc } from '@/lib/format';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
+import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import {
   WIZARD_STEPS,
@@ -198,6 +200,7 @@ export function NewPlanPage(): JSX.Element {
   const [formError, setFormError] = useState<string | null>(null);
   const [initializedSource, setInitializedSource] = useState<string | null>(null);
 
+  const canReadFleet = usePermission('fleet:read');
   const busyRef = useRef(false);
   const previewKeyRef = useRef<string | null>(null);
   const draftKeyRef = useRef<string | null>(null);
@@ -254,8 +257,23 @@ export function NewPlanPage(): JSX.Element {
     staleTime: 60_000,
   });
 
+  const fleetQuery = useQuery({
+    queryKey: ['fleet', 'aircraft', { aircraftTypeId: values.aircraftType, status: 'ACTIVE' }],
+    queryFn: async () => {
+      const response = await listFleetAircraft({
+        aircraftTypeId: values.aircraftType,
+        status: 'ACTIVE',
+      });
+      return response.data?.items ?? [];
+    },
+    enabled: canReadFleet && Boolean(values.aircraftType),
+    staleTime: 30_000,
+  });
+
   const aircraftTypes = useMemo(() => aircraftTypesQuery.data ?? [], [aircraftTypesQuery.data]);
   const fuelPolicies = useMemo(() => fuelPoliciesQuery.data ?? [], [fuelPoliciesQuery.data]);
+  const fleetAircraft = useMemo(() => fleetQuery.data ?? [], [fleetQuery.data]);
+  const aircraftTypeField = register('aircraftType');
 
   useEffect(() => {
     if (!sourceId || !sourceQuery.data || initializedSource === sourceId) return;
@@ -813,7 +831,15 @@ export function NewPlanPage(): JSX.Element {
                     id="plan-aircraft-type"
                     disabled={aircraftTypesQuery.isLoading}
                     aria-invalid={Boolean(errors.aircraftType) || undefined}
-                    {...register('aircraftType')}
+                    {...aircraftTypeField}
+                    onChange={(event) => {
+                      const nextType = event.target.value;
+                      aircraftTypeField.onChange(event);
+                      if (nextType !== values.aircraftType) {
+                        setValue('registration', '', { shouldDirty: true, shouldValidate: false });
+                        clearFieldError('registration');
+                      }
+                    }}
                   >
                     {aircraftTypesQuery.isLoading ? (
                       <option value="">加载机型中…</option>
@@ -832,17 +858,64 @@ export function NewPlanPage(): JSX.Element {
                   label="机号"
                   optional
                   error={errors.registration?.message}
-                  hint="机队管理接口尚未接入 SaaS 前端，可手工填写机号（如 B-1001）。"
+                  hint={
+                    !canReadFleet
+                      ? '当前账号无 fleet:read 权限，可手工填写机号（如 B-1001）。'
+                      : !values.aircraftType
+                        ? '请先选择机型，再选择匹配的已启用机号。'
+                        : fleetQuery.isLoading
+                          ? '加载可用机号中…'
+                          : fleetQuery.isError ? (
+                              <span className="text-destructive">
+                                机号列表加载失败。
+                                <button
+                                  type="button"
+                                  className="ml-1 underline"
+                                  onClick={() => void fleetQuery.refetch()}
+                                >
+                                  重试
+                                </button>
+                              </span>
+                            ) : (
+                              '仅显示当前机型下已启用机号，也可不指定机号。'
+                            )
+                  }
                 >
-                  <Input
-                    id="plan-registration"
-                    maxLength={16}
-                    placeholder="B-1001"
-                    spellCheck={false}
-                    className="font-mono uppercase"
-                    aria-invalid={Boolean(errors.registration) || undefined}
-                    {...register('registration')}
-                  />
+                  {canReadFleet ? (
+                    <Select
+                      id="plan-registration"
+                      disabled={!values.aircraftType || fleetQuery.isLoading}
+                      aria-invalid={Boolean(errors.registration) || undefined}
+                      className="font-mono"
+                      {...register('registration')}
+                    >
+                      {fleetQuery.isLoading && values.aircraftType ? (
+                        <option value="">加载机号中…</option>
+                      ) : null}
+                      <option value="">不指定机号</option>
+                      {fleetAircraft.map((item) => (
+                        <option key={item.id} value={item.registration}>
+                          {item.registration} · {item.aircraftTypeId}
+                        </option>
+                      ))}
+                      {values.registration &&
+                      !fleetAircraft.some((item) => item.registration === values.registration) ? (
+                        <option value={values.registration}>
+                          {values.registration}（未在启用机队中）
+                        </option>
+                      ) : null}
+                    </Select>
+                  ) : (
+                    <Input
+                      id="plan-registration"
+                      maxLength={16}
+                      placeholder="B-1001"
+                      spellCheck={false}
+                      className="font-mono uppercase"
+                      aria-invalid={Boolean(errors.registration) || undefined}
+                      {...register('registration')}
+                    />
+                  )}
                 </FieldShell>
 
                 <FieldShell
