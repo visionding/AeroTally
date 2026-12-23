@@ -8,6 +8,7 @@ import {
   Loader2,
   LogOut,
   Plane,
+  PlaneTakeoff,
   Plus,
   UserRound,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }
   { match: (pathname) => /^\/plans\/[^/]+\/edit$/.test(pathname), title: '编辑草稿' },
   { match: (pathname) => pathname === '/plans', title: '计划库' },
   { match: (pathname) => /^\/plans\/[^/]+$/.test(pathname), title: '计划详情' },
+  { match: (pathname) => pathname === '/fleet', title: '机队与性能' },
   { match: (pathname) => pathname === '/navdata', title: '基础数据' },
 ];
 
@@ -37,6 +39,7 @@ export function AppShell(): JSX.Element {
   const [signingOut, setSigningOut] = useState(false);
   const canReadPlans = usePermission('flightplan:read');
   const canCreatePlan = usePermission('flightplan:create');
+  const canReadFleet = usePermission('fleet:read');
   const canReadNavdata = usePermission('navdata:read');
   const pathname = location.pathname;
   const plansActive =
@@ -110,6 +113,23 @@ export function AppShell(): JSX.Element {
               <Plus className="h-4 w-4" aria-hidden />
               新建飞行计划
             </Link>
+          ) : null}
+
+          {canReadFleet ? (
+            <NavLink
+              to="/fleet"
+              className={({ isActive }) =>
+                cn(
+                  'mt-2 flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+                  isActive
+                    ? 'bg-white/10 font-medium text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                )
+              }
+            >
+              <PlaneTakeoff className="h-4 w-4" aria-hidden />
+              机队与性能
+            </NavLink>
           ) : null}
 
           {canReadNavdata ? (

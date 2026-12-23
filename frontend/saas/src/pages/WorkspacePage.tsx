@@ -9,6 +9,7 @@ import {
   FileEdit,
   ListChecks,
   Loader2,
+  Plane,
   PlaneTakeoff,
   Plus,
   RefreshCw,
@@ -54,6 +55,7 @@ export function WorkspacePage(): JSX.Element {
   const me = useAuthStore((state) => state.me);
   const canReadPlans = usePermission('flightplan:read');
   const canCreatePlan = usePermission('flightplan:create');
+  const canReadFleet = usePermission('fleet:read');
   const canReadNavdata = usePermission('navdata:read');
 
   const overviewQuery = useQuery({
@@ -177,7 +179,7 @@ export function WorkspacePage(): JSX.Element {
             <CardTitle className="text-base">快捷操作</CardTitle>
             <CardDescription className="text-xs">常用入口</CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-3 p-5 pt-0 sm:grid-cols-3">
+          <CardContent className="grid gap-3 p-5 pt-0 sm:grid-cols-2 xl:grid-cols-4">
             {canCreatePlan ? (
               <Link
                 to="/plans/new"
@@ -207,6 +209,23 @@ export function WorkspacePage(): JSX.Element {
                   <span className="block font-medium">计划库</span>
                   <span className="block truncate text-xs text-muted-foreground">
                     筛选、重算、复制与导出 OFP
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+            ) : null}
+            {canReadFleet ? (
+              <Link
+                to="/fleet"
+                className="flex items-center gap-3 rounded-md border border-border px-3 py-3 text-sm transition-colors hover:bg-secondary/50"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
+                  <Plane className="h-4 w-4" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">机队与性能</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    管理机号、查看机型与燃油政策
                   </span>
                 </span>
                 <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
