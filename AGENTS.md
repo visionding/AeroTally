@@ -51,6 +51,15 @@ Monorepo: `backend/` (Java 21 + Maven) · `frontend/admin` (React + Semi Design)
 | `infra` | 构建/运行/CI/hooks/脚本/根配置（`scripts/`、`.github/`、`Makefile`、`docker-compose.yml` 等） |
 | `docs` | `docs/`、`README.md`、`AGENTS.md` 及设计说明 |
 
+## Git workflow
+- 采用 Git Flow：`develop` 为默认集成分支；`main` 仅保存最新已发布的生产代码，只接受 `release/*`、`hotfix/*` 合并并打版本 tag。
+- 分支流转：
+  - `feature/<topic>`、`fix/<topic>`、`chore/<topic>`：从 `develop` 拉出，PR 合回 `develop`。
+  - `release/<version>`：从 `develop` 拉出，验收通过后同时合并到 `main` 与 `develop`，并在 `main` 打 tag。
+  - `hotfix/<topic>`：从 `main` 拉出，修复后同时合并到 `main` 与 `develop`。
+- 禁止直接 push `main` / `develop`，必须通过 PR 合并；合并前通过 `make verify-fast` 与 CI。
+- 新功能分支以 `develop` 为基线；仓库尚未创建 `develop` 时，先由维护者创建并设为 GitHub 默认分支。
+
 ## Do not
 - Do not share databases or entities across services.
 - Do not bypass hooks (`--no-verify`) without stating why.
