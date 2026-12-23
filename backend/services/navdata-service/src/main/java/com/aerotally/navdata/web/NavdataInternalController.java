@@ -1,0 +1,29 @@
+package com.aerotally.navdata.web;
+
+import com.aerotally.common.core.trace.TraceContext;
+import com.aerotally.navdata.generated.api.NavdataInternalApi;
+import com.aerotally.navdata.generated.model.CalcContextRequest;
+import com.aerotally.navdata.generated.model.CalcContextResult;
+import com.aerotally.navdata.service.NavdataQueryService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class NavdataInternalController implements NavdataInternalApi {
+
+    private final NavdataQueryService queryService;
+
+    public NavdataInternalController(NavdataQueryService queryService) {
+        this.queryService = queryService;
+    }
+
+    @Override
+    public ResponseEntity<CalcContextResult> getCalcContext(CalcContextRequest calcContextRequest) {
+        CalcContextResult body = new CalcContextResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(queryService.getCalcContext(calcContextRequest));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.ok(body);
+    }
+}

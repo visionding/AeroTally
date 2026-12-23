@@ -1,0 +1,5 @@
+# Demo-only profile for PostgreSQL: adds sample navdata from db/demo-migration.
+# The default profile only runs schema migrations and never seeds sample reference data.
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo-migration
