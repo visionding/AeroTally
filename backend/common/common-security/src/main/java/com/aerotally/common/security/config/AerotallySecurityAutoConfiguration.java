@@ -1,5 +1,6 @@
 package com.aerotally.common.security.config;
 
+import com.aerotally.common.security.web.SecurityExceptionHandler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -23,7 +24,7 @@ import java.util.Collection;
  */
 @AutoConfiguration(beforeName = "org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, SecurityExceptionHandler.class})
 public class AerotallySecurityAutoConfiguration {
 
     @Bean
