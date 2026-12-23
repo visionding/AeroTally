@@ -181,8 +181,8 @@ export function LoginPage(): JSX.Element {
               计算机飞行计划，为每一次起飞算清航路与燃油。
             </h1>
             <p className="text-sm leading-relaxed text-slate-300">
-              云服务端面向航司与签派团队，提供多租户隔离的计划工作台。当前为 M1
-              骨架阶段，页面数据可由 Mock 驱动，无需后端即可开发。
+              云服务端面向航司与签派团队，提供多租户隔离的计划工作台：五步向导创建与预览计算、
+              计划库筛选与版本历史、OFP 导出及航空基础数据浏览。
             </p>
           </div>
           <ul className="space-y-5">
