@@ -1,4 +1,14 @@
 export * from './generated/model';
 export * from './generated/auth/auth';
 export * from './generated/me/me';
+export * from './generated/airports/airports';
+export * from './generated/aircraft-types/aircraft-types';
+export * from './generated/fuel-policies/fuel-policies';
+export * from './generated/navdata/navdata';
+export * from './generated/navdata-internal/navdata-internal';
+export * from './generated/weather/weather';
+export * from './generated/notams/notams';
+export * from './generated/aero-info-internal/aero-info-internal';
+export * as navdataModels from './generated/navdata-model';
+export * as aeroInfoModels from './generated/aero-info-model';
 export * from './http-client';

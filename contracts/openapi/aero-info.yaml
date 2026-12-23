@@ -1,0 +1,403 @@
+openapi: 3.0.3
+info:
+  title: AeroTally Aero Info API
+  description: |
+    航筹 AeroTally 气象与 NOTAM 契约。M2 提供确定性的 Mock provider，
+    所有结果带 source/stale 标记，并明确为演示数据。
+    统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
+  version: 0.1.0
+servers:
+  - url: /
+tags:
+  - name: weather
+    description: 气象快照与风温剖面
+  - name: notams
+    description: 航行通告查询
+  - name: aero-info-internal
+    description: 服务间内部批量简报接口（网关拒绝外网访问）
+paths:
+  /api/v1/weather/metar/{icao}:
+    get:
+      tags: [weather]
+      operationId: getMetar
+      summary: 最新 METAR
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: icao
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSPD
+      responses:
+        '200':
+          description: 最新 METAR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeatherSnapshotResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/weather/taf/{icao}:
+    get:
+      tags: [weather]
+      operationId: getTaf
+      summary: 最新 TAF
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: icao
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSPD
+      responses:
+        '200':
+          description: 最新 TAF
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeatherSnapshotResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/notams:
+    get:
+      tags: [notams]
+      operationId: listNotams
+      summary: 有效 NOTAM 列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: airport
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSPD
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: NOTAM 分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotamPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/aero-briefing:
+    post:
+      tags: [aero-info-internal]
+      operationId: getAeroBriefing
+      summary: 获取气象与 NOTAM 批量简报
+      description: |
+        按请求的机场站点返回 METAR/TAF 与有效 NOTAM，按航路点与高度返回风温。
+        M2 由确定性 Mock provider 提供；响应带 source 与 stale 标记。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AeroBriefingRequest'
+      responses:
+        '200':
+          description: 气象与 NOTAM 简报
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AeroBriefingResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    FieldIssue:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [code, message, details, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldIssue'
+        traceId:
+          type: string
+    WeatherSnapshot:
+      type: object
+      required: [stationIcao, kind, raw, issuedAt, validFrom, validTo, source, stale]
+      properties:
+        stationIcao:
+          type: string
+          example: ZSPD
+        kind:
+          type: string
+          enum: [METAR, TAF]
+        raw:
+          type: string
+          example: METAR ZSPD 230000Z 12008KT CAVOK 12/05 Q1018 (DEMO)
+        issuedAt:
+          type: string
+          format: date-time
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: MOCK
+        stale:
+          type: boolean
+          example: false
+    Notam:
+      type: object
+      required: [id, airportIcao, fir, classification, validFrom, validTo, text, source, stale]
+      properties:
+        id:
+          type: string
+          example: A1234/26
+        airportIcao:
+          type: string
+          example: ZSPD
+        fir:
+          type: string
+          example: ZSHA
+        classification:
+          type: string
+          example: AIRPORT
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        text:
+          type: string
+          example: 'DEMO NOTAM: RWY 17L/35R CLSD DUE TO MAINTENANCE.'
+        source:
+          type: string
+          example: MOCK
+        stale:
+          type: boolean
+          example: false
+    NotamPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notam'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          format: int64
+          example: 1
+    BriefingPoint:
+      type: object
+      required: [ident, lat, lon]
+      properties:
+        ident:
+          type: string
+          maxLength: 8
+          example: PUD
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+    WindProfile:
+      type: object
+      required: [ident, altitudeFt, windDirDeg, windKt, tempC]
+      properties:
+        ident:
+          type: string
+          example: PUD
+        altitudeFt:
+          type: integer
+          example: 33000
+        windDirDeg:
+          type: integer
+          minimum: 0
+          maximum: 359
+          example: 270
+        windKt:
+          type: integer
+          minimum: 0
+          example: 35
+        tempC:
+          type: number
+          example: -54.0
+    AeroBriefingRequest:
+      type: object
+      required: [altitudeFt]
+      properties:
+        stations:
+          type: array
+          description: 需要 METAR/TAF/NOTAM 的机场 ICAO 列表
+          maxItems: 100
+          items:
+            type: string
+            pattern: '^[A-Z]{4}$'
+        points:
+          type: array
+          description: 需要风温剖面的航路点/机场
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/BriefingPoint'
+        altitudeFt:
+          type: integer
+          minimum: 5000
+          maximum: 45000
+          example: 33000
+        etdUtc:
+          type: string
+          format: date-time
+        etaUtc:
+          type: string
+          format: date-time
+    AeroBriefing:
+      type: object
+      required: [generatedAt, source, stale, winds, stationWeather, notams]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: MOCK
+        stale:
+          type: boolean
+          example: false
+        winds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WindProfile'
+        stationWeather:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeatherSnapshot'
+        notams:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notam'
+    WeatherSnapshotResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/WeatherSnapshot'
+        traceId:
+          type: string
+    NotamPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/NotamPage'
+        traceId:
+          type: string
+    AeroBriefingResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AeroBriefing'
+        traceId:
+          type: string

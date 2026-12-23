@@ -1,0 +1,657 @@
+openapi: 3.0.3
+info:
+  title: AeroTally Navdata API
+  description: |
+    航筹 AeroTally 航行情报与模板契约：AIRAC 周期、机场/跑道、航路点、航路、机型模板、燃油政策，
+    以及供 flightplan-service 使用的内部计算上下文接口。
+    统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
+    数据为演示样例，不作为适航或签派依据。
+  version: 0.1.0
+servers:
+  - url: /
+tags:
+  - name: navdata
+    description: AIRAC 周期
+  - name: airports
+    description: 机场与跑道查询
+  - name: aircraft-types
+    description: 机型性能模板
+  - name: fuel-policies
+    description: 燃油政策模板
+  - name: navdata-internal
+    description: 服务间内部接口（网关拒绝外网访问）
+paths:
+  /api/v1/navdata/cycle:
+    get:
+      tags: [navdata]
+      operationId: getNavdataCycle
+      summary: 当前生效 AIRAC 周期
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前生效周期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NavdataCycleResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 没有生效周期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airports:
+    get:
+      tags: [airports]
+      operationId: listAirports
+      summary: 机场列表搜索
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 按 ICAO/IATA/名称/城市模糊搜索
+          schema:
+            type: string
+            maxLength: 64
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 机场分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airports/{icao}:
+    get:
+      tags: [airports]
+      operationId: getAirport
+      summary: 机场详情（含跑道）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: icao
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSPD
+      responses:
+        '200':
+          description: 机场详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机场不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/aircraft-types:
+    get:
+      tags: [aircraft-types]
+      operationId: listAircraftTypes
+      summary: 机型模板列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 机型模板列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AircraftTypeListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/fuel-policies:
+    get:
+      tags: [fuel-policies]
+      operationId: listFuelPolicies
+      summary: 燃油政策模板列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 燃油政策模板列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FuelPolicyListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/calc-context:
+    post:
+      tags: [navdata-internal]
+      operationId: getCalcContext
+      summary: 获取计算上下文
+      description: |
+        一次返回指定机型、燃油政策、全部机场与跑道、指定航路 token 对应的航路点/机场与航路数据。
+        routeTokens 仅做批量查找，不做航路文法校验；文法与计算由 flightplan-service 的纯函数负责。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalcContextRequest'
+      responses:
+        '200':
+          description: 计算上下文
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalcContextResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机场/机型/燃油政策不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    FieldIssue:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [code, message, details, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldIssue'
+        traceId:
+          type: string
+    Runway:
+      type: object
+      required: [designator, lengthM, ils]
+      properties:
+        designator:
+          type: string
+          example: '18L'
+        lengthM:
+          type: integer
+          minimum: 500
+          maximum: 6000
+          example: 3800
+        headingDeg:
+          type: number
+          example: 176.0
+        surface:
+          type: string
+          example: CONCRETE
+        ils:
+          type: boolean
+          example: true
+    AirportSummary:
+      type: object
+      required: [icao, name, city, country, lat, lon, elevationFt]
+      properties:
+        icao:
+          type: string
+          example: ZSPD
+        iata:
+          type: string
+          example: PVG
+        name:
+          type: string
+          example: 上海浦东国际机场
+        city:
+          type: string
+          example: 上海
+        country:
+          type: string
+          example: CN
+        lat:
+          type: number
+          example: 31.1443
+        lon:
+          type: number
+          example: 121.8083
+        elevationFt:
+          type: integer
+          example: 13
+        tz:
+          type: string
+          example: Asia/Shanghai
+        status:
+          type: string
+          example: ACTIVE
+    AirportDetail:
+      type: object
+      required: [icao, name, city, country, lat, lon, elevationFt, runways]
+      properties:
+        icao:
+          type: string
+          example: ZSPD
+        iata:
+          type: string
+          example: PVG
+        name:
+          type: string
+          example: 上海浦东国际机场
+        city:
+          type: string
+          example: 上海
+        country:
+          type: string
+          example: CN
+        lat:
+          type: number
+          example: 31.1443
+        lon:
+          type: number
+          example: 121.8083
+        elevationFt:
+          type: integer
+          example: 13
+        tz:
+          type: string
+          example: Asia/Shanghai
+        status:
+          type: string
+          example: ACTIVE
+        runways:
+          type: array
+          items:
+            $ref: '#/components/schemas/Runway'
+    AirportPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportSummary'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          format: int64
+          example: 32
+    AircraftType:
+      type: object
+      required: [id, icaoCode, name, category, tasKt, fuelFlowKgH, mtowKg, mlwKg, mzfwKg, dowKg, maxFuelKg, runwayLenM]
+      properties:
+        id:
+          type: string
+          example: A320
+        icaoCode:
+          type: string
+          example: A320
+        name:
+          type: string
+          example: Airbus A320-200
+        category:
+          type: string
+          example: NARROW_BODY
+        tasKt:
+          type: number
+          example: 450
+        fuelFlowKgH:
+          type: number
+          example: 2400
+        mtowKg:
+          type: integer
+          format: int64
+          example: 78000
+        mlwKg:
+          type: integer
+          format: int64
+          example: 66000
+        mzfwKg:
+          type: integer
+          format: int64
+          example: 62500
+        dowKg:
+          type: integer
+          format: int64
+          example: 42100
+        maxFuelKg:
+          type: integer
+          format: int64
+          example: 24210
+        runwayLenM:
+          type: integer
+          example: 1800
+    AircraftTypeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AircraftType'
+    FuelPolicy:
+      type: object
+      required: [id, name, contingencyPct, finalReserveMin, holdingFlowKgH, taxiKg, taxiMin, tankeringEnabled]
+      properties:
+        id:
+          type: string
+          example: standard-jet
+        name:
+          type: string
+          example: 标准喷气机
+        contingencyPct:
+          type: number
+          example: 5
+        finalReserveMin:
+          type: integer
+          example: 45
+        holdingFlowKgH:
+          type: number
+          example: 2400
+        taxiKg:
+          type: number
+          example: 220
+        taxiMin:
+          type: integer
+          example: 15
+        tankeringEnabled:
+          type: boolean
+          example: false
+    FuelPolicyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FuelPolicy'
+    NavdataCycle:
+      type: object
+      required: [airacCode, effectiveFrom, effectiveTo, status]
+      properties:
+        airacCode:
+          type: string
+          example: DEMO-2614
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+        status:
+          type: string
+          example: ACTIVE
+        publishedAt:
+          type: string
+          format: date-time
+    Waypoint:
+      type: object
+      required: [ident, lat, lon, type]
+      properties:
+        ident:
+          type: string
+          example: PUD
+        lat:
+          type: number
+          example: 31.14
+        lon:
+          type: number
+          example: 121.80
+        type:
+          type: string
+          example: FIX
+        region:
+          type: string
+          example: CN
+    RoutePoint:
+      type: object
+      required: [ident, type, lat, lon]
+      properties:
+        ident:
+          type: string
+          example: PUD
+        type:
+          type: string
+          enum: [AIRPORT, WAYPOINT]
+        lat:
+          type: number
+          example: 31.14
+        lon:
+          type: number
+          example: 121.80
+    AirwaySegment:
+      type: object
+      required: [seq, fromIdent, toIdent, distanceNm]
+      properties:
+        seq:
+          type: integer
+          example: 1
+        fromIdent:
+          type: string
+          example: ZSPD
+        toIdent:
+          type: string
+          example: PUD
+        distanceNm:
+          type: number
+          example: 36.5
+        routeType:
+          type: string
+          example: RNAV
+    Airway:
+      type: object
+      required: [designator, type, segments]
+      properties:
+        designator:
+          type: string
+          example: A593
+        type:
+          type: string
+          example: RNAV
+        lowerFt:
+          type: integer
+          example: 4000
+        upperFt:
+          type: integer
+          example: 45000
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirwaySegment'
+    CalcContextRequest:
+      type: object
+      required: [origin, destination, aircraftType, fuelPolicyId]
+      properties:
+        origin:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          example: ZSPD
+        destination:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          example: ZBAA
+        aircraftType:
+          type: string
+          maxLength: 16
+          example: A320
+        fuelPolicyId:
+          type: string
+          maxLength: 32
+          example: standard-jet
+        routeTokens:
+          type: array
+          description: 航路文本按空白切分得到的 token；用于批量查找航路点/机场/航路
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 8
+    CalcContext:
+      type: object
+      required: [aircraftType, fuelPolicy, airports, routePoints, airways]
+      properties:
+        aircraftType:
+          $ref: '#/components/schemas/AircraftType'
+        fuelPolicy:
+          $ref: '#/components/schemas/FuelPolicy'
+        airports:
+          type: array
+          description: 全部 ACTIVE 机场及跑道；备降场半径/跑道筛选由计算引擎完成
+          items:
+            $ref: '#/components/schemas/AirportDetail'
+        routePoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutePoint'
+        airways:
+          type: array
+          items:
+            $ref: '#/components/schemas/Airway'
+    AirportPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/AirportPage'
+        traceId:
+          type: string
+    AirportResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AirportDetail'
+        traceId:
+          type: string
+    AircraftTypeListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AircraftTypeList'
+        traceId:
+          type: string
+    FuelPolicyListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/FuelPolicyList'
+        traceId:
+          type: string
+    NavdataCycleResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/NavdataCycle'
+        traceId:
+          type: string
+    CalcContextResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CalcContext'
+        traceId:
+          type: string
