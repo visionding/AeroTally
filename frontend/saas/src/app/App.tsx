@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
+import { AcceptInvitationPage } from '@/pages/AcceptInvitationPage';
 import { ComparePage } from '@/pages/ComparePage';
 import { DeveloperPage } from '@/pages/DeveloperPage';
 import { FleetPage } from '@/pages/FleetPage';
@@ -80,6 +81,7 @@ export function App(): JSX.Element {
   return (
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
+      <Route path="/accept-invite" element={<AcceptInvitationPage />} />
       <Route
         element={
           <ProtectedRoute>
