@@ -95,6 +95,8 @@ make down
 - 登录限流同时按 email+IP 与账号（email）计数；IAM 仅信任 `aerotally.auth.trusted-proxies`（环境变量 `AUTH_TRUSTED_PROXIES`，默认本机回环地址）转发的 `X-Forwarded-For` 最后一跳，网关也会用实际对端地址覆盖客户端传入的转发头。
 - `make backend-up` 默认 `AUTH_COOKIE_SECURE=false` 以便本地 HTTP 调试；非本地环境请使用 HTTPS 并保持 `true`。
 - `admin` 与 `saas` 均支持登录、多租户选择（`multi@demo.aero`）、刷新会话与退出登录；健康检查见各服务 `GET /actuator/health`。
+- 企业 SSO（OIDC 授权码 + PKCE）为可选能力：在 `aerotally.iam.sso.providers[]` 配置 Provider（`code`/`name`/`issuer`/`authorization-endpoint`/`token-endpoint`/`jwks-uri`/`client-id`/`client-secret` 等），回调地址默认 `SSO_CALLBACK_BASE_URL`（默认 `http://localhost:8080`）+ `/api/v1/auth/sso/{code}/callback`，前端回调页由 `SSO_SUCCESS_URL`/`SSO_FAILURE_URL` 指定；`providers` 为空时登录页不显示 SSO 入口。SSO 不自动开户，已验证邮箱需对应启用中的本地账号。
+- 订阅页提供**演示级**套餐目录与订单（创建演示订单 → 模拟支付 → 立即切换租户套餐），不接入任何真实支付渠道；租户管理员需要 `subscription:manage` 权限。
 - 默认 profile 下如本机 PostgreSQL/Redis 不在默认端口，可在执行 `make backend-up` 时传入 `POSTGRES_PORT=... REDIS_PORT=...`。
 
 ### 演示账号（仅本地 Mock / Demo Seed，非签派依据）

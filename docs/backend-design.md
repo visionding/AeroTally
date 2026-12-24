@@ -95,7 +95,7 @@
 - `jti` 写入 Redis，TTL 5 分钟。`POST /api/v1/auth/select-tenant` 用 `Authorization: Bearer <selectionToken>` 提交 `membershipId`，成功后删除 `jti`（单次使用），再签发正常 access 与 refresh。
 - 该凭证不能访问业务接口。过期或复用返回 401。
 
-演示阶段权限码（完整清单与角色矩阵见 `docs/functional-design.md` §1）：`flightplan:read/create/update/delete/export`、`fleet:read/write`、`team:read/manage`、`subscription:read`、`navdata:read/write`、`tenant:manage`、`audit:read`、`monitor:read`、`developer:manage`、`setting:manage`。平台管理员拥有管理侧全部权限，但不等于可绕过租户隔离（跨租户接口必须显式定义并审计）。
+演示阶段权限码（完整清单与角色矩阵见 `docs/functional-design.md` §1）：`flightplan:read/create/update/delete/export`、`fleet:read/write`、`team:read/manage`、`subscription:read/manage`、`navdata:read/write`、`tenant:manage`、`audit:read`、`monitor:read`、`developer:manage`、`setting:manage`。平台管理员拥有管理侧全部权限，但不等于可绕过租户隔离（跨租户接口必须显式定义并审计）。
 
 ### 2.2 登录 / 刷新时序
 
@@ -147,6 +147,14 @@ sequenceDiagram
 
 - 当前自签 RS256 + JWKS 已满足标准验证（资源服务只认 JWKS）。需要企业 SSO / OIDC 时，替换为 **Spring Authorization Server** 或 **Keycloak**，前端走 OIDC PKCE，资源服务只改 `jwk-set-uri`/`issuer`，业务代码不动。
 - 服务间调用：用户请求透传用户 JWT；系统任务使用服务账号（`client_credentials` 或短期内部签名 token）+ 内网隔离；P2 可上 mTLS。
+
+### 2.7 企业 SSO（OIDC Authorization Code + PKCE，P2）
+
+- **配置**：`aerotally.iam.sso`（`SsoProperties`）；`providers[]` 为空时 `/api/v1/auth/sso/providers` 返回空列表，登录页不显示 SSO 入口。每个 Provider 配置 `code`、`name`、`issuer`、`authorization-endpoint`、`token-endpoint`、`jwks-uri`、`client-id`/`client-secret`（可选）、`scopes`、`redirect-uri`（缺省为 `callback-base-url + /api/v1/auth/sso/{code}/callback`）；`enabled=true` 且关键字段齐全才对外可见。
+- **授权启动**：iam 生成 32 字节随机 `state` / `nonce` / `code_verifier`，计算 PKCE S256 `code_challenge`，将 `state → {providerCode, nonce, codeVerifier}` 一次性存入 `SsoFlowStore`（memory profile 进程内 TTL，默认 Redis key `iam:sso:state:*` 5 分钟），返回 `authorizationUrl` 交给浏览器跳转。
+- **回调**：`GET /api/v1/auth/sso/{code}/callback` 校验并消费 `state`（必须匹配 Provider），用授权码 + `code_verifier` 调用 token endpoint，再以 Provider JWKS 验证 ID Token：签名、`iss`、`aud` 含 `client-id`、`nonce`、过期时间、`email_verified != false`、`email`/`sub` 非空。成功后生成一次性 `sso_ticket`（32 字节随机，单独存哈希/明文仅存于 `iam:sso:ticket:*`，TTL 2 分钟），写入 HttpOnly、SameSite=Lax、Path=`/api/v1/auth/sso` Cookie，302 到 `success-url`。
+- **换取会话**：`POST /api/v1/auth/sso/exchange` 读取并消费 ticket Cookie，按已验证邮箱调用 `AuthService.ssoLogin`：仅匹配启用中的本地账号（不自动开户），复用密码登录的租户选择/多租户/refresh 轮换逻辑；登录审计附加 `authMethod=SSO` 与 `provider`，无可用账号记 `SSO_ACCOUNT_UNAVAILABLE` 并返回 403。
+- **失败处理**：回调异常不返回 JSON，统一 302 到 `failure-url?ssoError=<code>`（`UNAUTHORIZED` / `FORBIDDEN` / `TENANT_DISABLED` / `SERVICE_UNAVAILABLE`），并清除 ticket Cookie；IAM `BearerTokenResolver` 与网关鉴权跳过 `/api/v1/auth/sso/**`，该组接口公开（由 state/ticket 单次校验保护）。
 
 ---
 
@@ -267,6 +275,7 @@ flowchart LR
 | 配额计数 | `quota:{tenantId}:{yyyymm}:calc` | 月底 + 宽限 | Lua 原子 INCR + 超限判断 |
 | 限流令牌桶 | `rl:{scope}:{id}` | 按窗口 | 网关 `RequestRateLimiter` 的 Lua 脚本；服务内 Bucket4j 备选 |
 | 吊销/失败计数 | `auth:revoked:jti`、`auth:login:fail:{email}:{ip}`、`auth:login:fail:account:{email}` | 到期时间 | 见 §2.4 |
+| SSO 流程状态 | `iam:sso:state:*`、`iam:sso:ticket:*` | 5 min / 2 min | 一次性消费（`getAndDelete`），见 §2.7 |
 | 单飞锁（跨 pod） | `lock:calc:{calcKey}`、`lock:wx:{key}` | 10–30 s | Redisson |
 
 ### 4.4 本地缓存（Caffeine）
@@ -290,6 +299,14 @@ flowchart LR
 ### 4.6 对象存储（P1，可选）
 
 - MinIO：AIRAC 原始压缩包、OFP PDF 渲染结果（可按需重新生成，可随时清理）；DB 只存 object key。
+
+### 4.8 演示级订阅订单（P2）
+
+- **表**：`at_iam.subscription_order`（`V8__subscription_orders.sql`）：`order_no` 唯一（`ORD-yyyyMMddHHmmss-XXXXXX`）、`tenant_id`、`user_id`、`plan_id`、`amount_cents`（创建时取套餐 `price_cents` 快照）、`currency=CNY`、`status`（`PENDING`/`PAID`/`CANCELLED`）、`payment_provider=DEMO`、`created_at`/`paid_at`；按 `(tenant_id, created_at DESC)` 建索引，走租户拦截器。
+- **下单**：`POST /api/v1/subscription/orders`（`subscription:manage`）校验 `planCode` 格式与 ACTIVE 套餐，写入 PENDING 订单并记审计 `subscription.order.created`。
+- **模拟支付**：`POST /api/v1/subscription/orders/{orderNo}/pay` 按租户查单（跨租户 404），`PENDING → PAID`；已 PAID 幂等返回，`CANCELLED` 返回 409；同一事务更新 `tenant_subscription` 的 plan、`starts_at=paidAt`、`ends_at=paidAt+1 个月`、`status=ACTIVE`，**保留** `used_calc_count`（不重置用量）；无订阅记录时插入；记审计 `subscription.order.paid`。
+- **边界**：明确标注 DEMO，不接入任何真实支付渠道/回调/退款；`subscription:manage` 仅授予 `TENANT_ADMIN`。
+- **演示数据**：`db/demo-migration*/V1_2__seed_billing.sql` 补齐 pro 价格（29900 分）并新增 enterprise 套餐（10000 配额、99900 分），同时 seed 权限 `subscription:manage` 给 `TENANT_ADMIN`。
 
 ---
 
