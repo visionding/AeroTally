@@ -11,7 +11,9 @@ servers:
   - url: /
 tags:
   - name: navdata
-    description: AIRAC 周期
+    description: 当前生效 AIRAC 周期
+  - name: airac
+    description: AIRAC 周期管理、样例导入与发布（管理后台使用）
   - name: airports
     description: 机场与跑道查询
   - name: airways
@@ -100,6 +102,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [airports]
+      operationId: createAirport
+      summary: 新建机场（含跑道）
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AirportUpsertRequest'
+      responses:
+        '201':
+          description: 机场已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 机场 ICAO 已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/airports/{icao}:
     get:
       tags: [airports]
@@ -124,6 +169,57 @@ paths:
                 $ref: '#/components/schemas/AirportResult'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机场不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags: [airports]
+      operationId: updateAirport
+      summary: 更新机场及跑道（全量替换跑道）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: icao
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSPD
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AirportUpsertRequest'
+      responses:
+        '200':
+          description: 机场已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportResult'
+        '400':
+          description: 参数校验失败（含路径与请求体 ICAO 不一致）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
           content:
             application/json:
               schema:
@@ -223,6 +319,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [airways]
+      operationId: createAirway
+      summary: 新建航路（含航段）
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AirwayUpsertRequest'
+      responses:
+        '201':
+          description: 航路已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirwayDetailResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 航路代号已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/airways/{id}:
     get:
       tags: [airways]
@@ -259,6 +398,63 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: 航路不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags: [airways]
+      operationId: updateAirway
+      summary: 更新航路及航段（全量替换航段）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^aw_[1-9][0-9]*$'
+            example: aw_1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AirwayUpsertRequest'
+      responses:
+        '200':
+          description: 航路已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirwayDetailResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 航路不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 航路代号已存在
           content:
             application/json:
               schema:
@@ -312,6 +508,288 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [waypoints]
+      operationId: createWaypoint
+      summary: 新建航路点
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WaypointUpsertRequest'
+      responses:
+        '201':
+          description: 航路点已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaypointResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 航路点识别码已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/waypoints/{ident}:
+    put:
+      tags: [waypoints]
+      operationId: updateWaypoint
+      summary: 更新航路点
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ident
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z0-9]{1,5}$'
+            example: PUD
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WaypointUpsertRequest'
+      responses:
+        '200':
+          description: 航路点已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaypointResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 航路点不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airac/cycles:
+    get:
+      tags: [airac]
+      operationId: listAiracCycles
+      summary: AIRAC 周期列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 周期列表（按生效时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiracCycleListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airac/imports:
+    post:
+      tags: [airac]
+      operationId: createAiracImport
+      summary: 上传 AIRAC 样例文件（JSON）并校验
+      description: |
+        同步解析并校验 JSON 样例（20MB 以内），成功时创建/更新 DRAFT 周期并暂存数据，失败时返回前 20 条错误。
+        仅当校验全部通过时才生成 DRAFT 周期；发布时才会将暂存数据写入参考数据表。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, airacCode, effectiveFrom, effectiveTo]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                airacCode:
+                  type: string
+                  pattern: '^[0-9]{4}$'
+                  example: '2612'
+                effectiveFrom:
+                  type: string
+                  format: date-time
+                effectiveTo:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: 导入任务结果（COMPLETED 或 FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiracImportJobResult'
+        '400':
+          description: 参数校验失败或文件缺失/格式不支持
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: AIRAC 代码已存在且非 DRAFT 周期 / 已有 DRAFT 周期但生效时间冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airac/imports/{id}:
+    get:
+      tags: [airac]
+      operationId: getAiracImport
+      summary: AIRAC 导入任务详情
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^imp_[1-9][0-9]*$'
+            example: imp_1
+      responses:
+        '200':
+          description: 导入任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiracImportJobResult'
+        '400':
+          description: 任务标识格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 导入任务不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airac/cycles/{id}/publish:
+    post:
+      tags: [airac]
+      operationId: publishAiracCycle
+      summary: 发布 DRAFT 周期为 ACTIVE
+      description: 在单事务内应用该周期暂存的机场/跑道、航路点、航路/航段数据，将原 ACTIVE 周期置为 EXPIRED，新周期置为 ACTIVE。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^cy_[1-9][0-9]*$'
+            example: cy_1
+      responses:
+        '200':
+          description: 已发布的周期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiracCycleResult'
+        '400':
+          description: 周期标识格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 navdata:write 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 周期不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 周期不是 DRAFT 或缺少已通过校验的导入数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /internal/v1/calc-context:
     post:
       tags: [navdata-internal]
@@ -349,6 +827,27 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: 机场/机型/燃油政策不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/ops/cycle:
+    get:
+      tags: [navdata-internal]
+      operationId: getOpsCycle
+      summary: 当前 AIRAC 周期与数据量（iam 监控聚合调用）
+      description: 返回当前 ACTIVE 周期信息及各基础数据表计数；无活动周期时周期字段省略。仅服务间内部调用。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前周期与数据量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsCycleResult'
+        '401':
+          description: 未认证
           content:
             application/json:
               schema:
@@ -917,5 +1416,304 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/CalcContext'
+        traceId:
+          type: string
+    OpsCycleCounts:
+      type: object
+      required: [airports, runways, waypoints, airways, aircraftTypes, fuelPolicies]
+      properties:
+        airports:
+          type: integer
+        runways:
+          type: integer
+        waypoints:
+          type: integer
+        airways:
+          type: integer
+        aircraftTypes:
+          type: integer
+        fuelPolicies:
+          type: integer
+    OpsCycle:
+      type: object
+      required: [counts, generatedAt]
+      properties:
+        airacCode:
+          type: string
+          example: 2612
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+        status:
+          type: string
+          example: ACTIVE
+        publishedAt:
+          type: string
+          format: date-time
+        counts:
+          $ref: '#/components/schemas/OpsCycleCounts'
+        generatedAt:
+          type: string
+          format: date-time
+    OpsCycleResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/OpsCycle'
+        traceId:
+          type: string
+    AirportUpsertRequest:
+      type: object
+      required: [name, city, country, lat, lon, elevationFt]
+      properties:
+        icao:
+          type: string
+          pattern: '^[A-Z]{4}$'
+          description: 创建时必填；更新时若提供必须与路径一致
+          example: ZSPD
+        iata:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          nullable: true
+          example: PVG
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 上海浦东国际机场
+        city:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: 上海
+        country:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: CN
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+          example: 31.1443
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+          example: 121.8083
+        elevationFt:
+          type: integer
+          minimum: -1000
+          maximum: 20000
+          example: 13
+        tz:
+          type: string
+          maxLength: 64
+          nullable: true
+          example: Asia/Shanghai
+        runways:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/Runway'
+    WaypointUpsertRequest:
+      type: object
+      required: [lat, lon]
+      properties:
+        ident:
+          type: string
+          pattern: '^[A-Z0-9]{1,5}$'
+          description: 创建时必填；更新时若提供必须与路径一致
+          example: PUD
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+          example: 31.14
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+          example: 121.8
+        type:
+          type: string
+          maxLength: 16
+          default: FIX
+          example: FIX
+        region:
+          type: string
+          maxLength: 32
+          nullable: true
+          example: CN
+    WaypointResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/Waypoint'
+        traceId:
+          type: string
+    AirwayUpsertRequest:
+      type: object
+      required: [designator, segments]
+      properties:
+        designator:
+          type: string
+          pattern: '^[A-Z0-9]{1,8}$'
+          example: A593
+        type:
+          type: string
+          maxLength: 16
+          default: RNAV
+          example: RNAV
+        lowerFt:
+          type: integer
+          minimum: 0
+          nullable: true
+          example: 4000
+        upperFt:
+          type: integer
+          minimum: 0
+          nullable: true
+          example: 45000
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/AirwaySegment'
+    AiracCycleSummary:
+      type: object
+      required: [id, airacCode, effectiveFrom, effectiveTo, status, airports, airways, waypoints]
+      properties:
+        id:
+          type: string
+          example: cy_1
+        airacCode:
+          type: string
+          example: '2612'
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [DRAFT, ACTIVE, EXPIRED]
+          example: ACTIVE
+        publishedAt:
+          type: string
+          format: date-time
+        airports:
+          type: integer
+          example: 35
+        airways:
+          type: integer
+          example: 12
+        waypoints:
+          type: integer
+          example: 80
+    AiracCycleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiracCycleSummary'
+    AiracCycleListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AiracCycleList'
+        traceId:
+          type: string
+    AiracCycleResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AiracCycleSummary'
+        traceId:
+          type: string
+    AiracImportError:
+      type: object
+      required: [row, field, message]
+      properties:
+        row:
+          type: integer
+          example: 2
+        field:
+          type: string
+          example: airports[2].icao
+        message:
+          type: string
+          example: 机场 ICAO 必须为 4 位大写字母
+    AiracImportJob:
+      type: object
+      required: [id, airacCode, effectiveFrom, effectiveTo, status, processed, failed, errors, createdAt]
+      properties:
+        id:
+          type: string
+          example: imp_1
+        airacCode:
+          type: string
+          example: '2612'
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [COMPLETED, FAILED]
+          example: COMPLETED
+        processed:
+          type: integer
+          example: 10
+        failed:
+          type: integer
+          example: 0
+        errors:
+          type: array
+          description: 最多返回前 20 条错误
+          items:
+            $ref: '#/components/schemas/AiracImportError'
+        createdAt:
+          type: string
+          format: date-time
+    AiracImportJobResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AiracImportJob'
         traceId:
           type: string

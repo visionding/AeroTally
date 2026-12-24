@@ -15,6 +15,7 @@
       "permissions": [
         "audit:read",
         "monitor:read",
+        "navdata:read",
         "navdata:write",
         "setting:manage",
         "tenant:manage"

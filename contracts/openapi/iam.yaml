@@ -34,6 +34,10 @@ tags:
     description: 团队成员邮件邀请、撤销与接受邀请
   - name: audit
     description: 平台审计日志检索、详情与 CSV 导出
+  - name: admin
+    description: 平台管理（租户与平台用户，管理后台使用）
+  - name: monitor
+    description: 运行监控与管理后台仪表盘（平台运营 BFF 聚合）
 paths:
   /api/v1/auth/login:
     post:
@@ -990,8 +994,8 @@ paths:
     get:
       tags: [subscription]
       operationId: listSubscriptionPlans
-      summary: 可选订阅套餐列表
-      description: 返回 ACTIVE 状态的套餐目录（含价格与月度计算配额），用于 SaaS 租户管理员发起演示订单。
+      summary: 订阅套餐列表
+      description: SaaS 租户管理员返回 ACTIVE 套餐目录；平台管理员（tenant:manage）返回全部套餐（含 INACTIVE）。
       security:
         - bearerAuth: []
       responses:
@@ -1008,7 +1012,50 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: 缺少 subscription:read 权限
+          description: 缺少 subscription:read 或 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [subscription]
+      operationId: createSubscriptionPlan
+      summary: 新建套餐
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionPlanRequest'
+      responses:
+        '200':
+          description: 套餐已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlanResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 套餐代码已存在
           content:
             application/json:
               schema:
@@ -1130,6 +1177,553 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: 订单状态不允许支付
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/tenants:
+    get:
+      tags: [admin]
+      operationId: listTenants
+      summary: 租户列表
+      description: 平台管理员分页查询租户，可按名称/代码、状态与套餐筛选，返回订阅与用量摘要。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ALL, ACTIVE, SUSPENDED]
+            default: ALL
+        - name: planCode
+          in: query
+          schema:
+            type: string
+            maxLength: 32
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 租户分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [admin]
+      operationId: createTenant
+      summary: 新建租户
+      description: 创建租户、默认订阅与首个租户管理员，响应一次性返回 initialPassword（不落库明文）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+      responses:
+        '200':
+          description: 租户已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTenantResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 租户代码或管理员邮箱已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/tenants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^tn_[0-9]+$'
+    get:
+      tags: [admin]
+      operationId: getTenant
+      summary: 租户详情
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 租户详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 租户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      tags: [admin]
+      operationId: updateTenant
+      summary: 修改租户名称或启停状态
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+      responses:
+        '200':
+          description: 租户已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 租户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/tenants/{id}/subscription:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^tn_[0-9]+$'
+    put:
+      tags: [admin, subscription]
+      operationId: updateTenantSubscription
+      summary: 调整租户订阅与额度
+      description: 切换套餐，可设置额度覆盖（quotaOverride）与周期结束时间；已用计算次数保持不变。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantSubscriptionRequest'
+      responses:
+        '200':
+          description: 订阅已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 租户或套餐不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/tenants/{id}/members:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^tn_[0-9]+$'
+    get:
+      tags: [admin]
+      operationId: listTenantMembers
+      summary: 租户成员只读列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamMemberListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 租户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/users:
+    get:
+      tags: [admin]
+      operationId: listPlatformUsers
+      summary: 平台用户列表
+      description: 仅返回平台管理员账号（is_platform_admin=true）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ALL, ACTIVE, DISABLED]
+            default: ALL
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 平台用户分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformUserPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [admin]
+      operationId: createPlatformUser
+      summary: 新建平台管理员
+      description: 创建平台管理员账号，响应一次性返回 initialPassword（不落库明文）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlatformUserRequest'
+      responses:
+        '200':
+          description: 平台用户已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePlatformUserResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 邮箱已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^usr_[0-9]+$'
+    patch:
+      tags: [admin]
+      operationId: updatePlatformUser
+      summary: 修改平台用户名称或启停状态
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlatformUserRequest'
+      responses:
+        '200':
+          description: 平台用户已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformUserResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 平台用户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 不能禁用当前登录账号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription-plans/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^pl_[0-9]+$'
+    patch:
+      tags: [subscription]
+      operationId: updateSubscriptionPlan
+      summary: 编辑套餐
+      description: 平台管理员编辑套餐价格、月度计算配额、功能开关与状态；code 不可修改。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSubscriptionPlanRequest'
+      responses:
+        '200':
+          description: 套餐已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlanResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 套餐不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscriptions:
+    get:
+      tags: [subscription]
+      operationId: listSubscriptions
+      summary: 订阅记录分页（管理后台）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+            pattern: '^tn_[0-9]+$'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, EXPIRED]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 订阅记录分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionRecordPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
           content:
             application/json:
               schema:
@@ -1595,6 +2189,238 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: API Key 无效、已吊销或已过期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/admin/dashboard/summary:
+    get:
+      tags: [admin, monitor]
+      operationId: getAdminDashboardSummary
+      summary: 管理后台运营概览
+      description: |
+        聚合平台租户/用户/订阅用量 KPI、5 个服务健康探测、最近同步任务、当前 AIRAC 周期与最近审计日志。
+        任一内部依赖超时或不可用时，该块降级为空值并在 degradedSections 中标记，不返回 500。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 运营概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummaryResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/monitor/overview:
+    get:
+      tags: [monitor]
+      operationId: getMonitorOverview
+      summary: 运行监控概览指标
+      description: 返回近 24 小时/本月计算量、失败率、P95 耗时、订阅用量、服务健康与当前 AIRAC 周期。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 监控概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorOverviewResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/monitor/services:
+    get:
+      tags: [monitor]
+      operationId: listMonitorServices
+      summary: 服务健康列表
+      description: 逐个探测 gateway/iam/navdata/aero-info/flightplan 的 Actuator health，超时记为 DOWN。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 服务健康列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorServicesResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/monitor/jobs:
+    get:
+      tags: [monitor]
+      operationId: listMonitorJobs
+      summary: 同步任务记录
+      description: 返回气象与 NOTAM 数据拉取/同步记录，最新在前；aero-info 不可用时返回空列表并标记降级。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: 同步任务记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorJobsResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/monitor/calc-tasks:
+    get:
+      tags: [monitor]
+      operationId: getMonitorCalcTasks
+      summary: 计算任务统计与失败列表
+      description: |
+        返回时间范围内计算成功数、失败数、失败率、P95 耗时与最近失败详情。
+        当前计算为同步执行，queued/running 恒为 0；计算依赖不可用时返回空值并标记降级。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: 起始时间（UTC，含）；缺省为 to 前 24 小时
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: 结束时间（UTC，含）；缺省为当前时间
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 计算任务统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorCalcTasksResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/monitor/api-usage:
+    get:
+      tags: [monitor]
+      operationId: getMonitorApiUsage
+      summary: API 用量（租户/日）
+      description: |
+        按时间范围与分组维度汇总审计事件中的活动量（当前以审计日志事件数近似 API 用量，
+        P1 接入请求级计数）。groupBy=TENANT 按租户汇总，groupBy=DAY 按 UTC 日期汇总。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: 起始时间（UTC，含）；缺省为 to 前 7 天
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: 结束时间（UTC，含）；缺省为当前时间
+          schema:
+            type: string
+            format: date-time
+        - name: groupBy
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [TENANT, DAY]
+            default: TENANT
+      responses:
+        '200':
+          description: API 用量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorApiUsageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 monitor:read 权限
           content:
             application/json:
               schema:
@@ -2482,14 +3308,21 @@ components:
           type: string
     SubscriptionPlan:
       type: object
-      required: [code, name, priceCents, calcQuotaMonthly, features, status]
+      required: [id, code, name, priceCents, calcQuotaMonthly, features, status]
       properties:
+        id:
+          type: string
+          example: pl_2
         code:
           type: string
           example: pro
         name:
           type: string
           example: 专业版
+        description:
+          type: string
+          maxLength: 500
+          example: 适合中小航司日常签派
         priceCents:
           type: integer
           minimum: 0
@@ -2525,6 +3358,388 @@ components:
           $ref: '#/components/schemas/SubscriptionPlanList'
         traceId:
           type: string
+    SubscriptionPlanResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionPlan'
+        traceId:
+          type: string
+    CreateSubscriptionPlanRequest:
+      type: object
+      required: [code, name, priceCents, calcQuotaMonthly, status]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: '^[a-z0-9-]+$'
+          example: enterprise
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 500
+        priceCents:
+          type: integer
+          minimum: 0
+        calcQuotaMonthly:
+          type: integer
+          minimum: 1
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+    UpdateSubscriptionPlanRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 500
+        priceCents:
+          type: integer
+          minimum: 0
+        calcQuotaMonthly:
+          type: integer
+          minimum: 1
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+    SubscriptionRecord:
+      type: object
+      required: [tenantId, tenantCode, tenantName, planCode, planName, status, calcQuotaMonthly, calcUsed, startsAt]
+      properties:
+        tenantId:
+          type: string
+          example: tn_1
+        tenantCode:
+          type: string
+        tenantName:
+          type: string
+        planCode:
+          type: string
+        planName:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, EXPIRED]
+        calcQuotaMonthly:
+          type: integer
+        calcUsed:
+          type: integer
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+    SubscriptionRecordPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionRecord'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+    SubscriptionRecordPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionRecordPage'
+        traceId:
+          type: string
+    AdminTenant:
+      type: object
+      required: [id, code, name, status, calcQuotaMonthly, calcUsed, remaining, memberCount, createdAt]
+      properties:
+        id:
+          type: string
+          example: tn_1
+        code:
+          type: string
+          example: demo
+        name:
+          type: string
+          example: 云途航空
+        status:
+          type: string
+          enum: [ACTIVE, SUSPENDED]
+        planCode:
+          type: string
+          nullable: true
+        planName:
+          type: string
+          nullable: true
+        calcQuotaMonthly:
+          type: integer
+          example: 100
+        calcUsed:
+          type: integer
+          example: 12
+        remaining:
+          type: integer
+          example: 88
+        quotaOverride:
+          type: integer
+          nullable: true
+        startsAt:
+          type: string
+          format: date-time
+          nullable: true
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+        memberCount:
+          type: integer
+          example: 4
+        createdAt:
+          type: string
+          format: date-time
+    TenantPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTenant'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+    TenantPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TenantPage'
+        traceId:
+          type: string
+    TenantResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AdminTenant'
+        traceId:
+          type: string
+    CreateTenantRequest:
+      type: object
+      required: [code, name, adminEmail, adminDisplayName, planCode]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z0-9-]{3,32}$'
+          example: demo-air
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        adminEmail:
+          type: string
+          format: email
+          maxLength: 254
+        adminDisplayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        planCode:
+          type: string
+          maxLength: 32
+          example: starter
+    CreateTenantResponse:
+      type: object
+      required: [tenant, initialPassword]
+      properties:
+        tenant:
+          $ref: '#/components/schemas/AdminTenant'
+        initialPassword:
+          type: string
+          description: 一次性初始密码，仅本次创建响应返回
+    CreateTenantResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CreateTenantResponse'
+        traceId:
+          type: string
+    UpdateTenantRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        status:
+          type: string
+          enum: [ACTIVE, SUSPENDED]
+    UpdateTenantSubscriptionRequest:
+      type: object
+      required: [planCode]
+      properties:
+        planCode:
+          type: string
+          minLength: 1
+          maxLength: 32
+        quotaOverride:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: 自定义月度配额覆盖；省略或 null 表示使用套餐默认配额
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 周期结束时间；省略或 null 表示保持原值
+    PlatformUser:
+      type: object
+      required: [id, email, displayName, roles, status, createdAt]
+      properties:
+        id:
+          type: string
+          example: usr_1
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
+        createdAt:
+          type: string
+          format: date-time
+    PlatformUserPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformUser'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+    PlatformUserPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/PlatformUserPage'
+        traceId:
+          type: string
+    PlatformUserResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/PlatformUser'
+        traceId:
+          type: string
+    CreatePlatformUserRequest:
+      type: object
+      required: [email, displayName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+    CreatePlatformUserResponse:
+      type: object
+      required: [user, initialPassword]
+      properties:
+        user:
+          $ref: '#/components/schemas/PlatformUser'
+        initialPassword:
+          type: string
+          description: 一次性初始密码，仅本次创建响应返回
+    CreatePlatformUserResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CreatePlatformUserResponse'
+        traceId:
+          type: string
+    UpdatePlatformUserRequest:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
     CreateSubscriptionOrderRequest:
       type: object
       required: [planCode]
@@ -3036,5 +4251,378 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/ApiKeyExchangeResponse'
+        traceId:
+          type: string
+    CalcFailure:
+      type: object
+      required: [errorCode, message, occurredAt]
+      properties:
+        planId:
+          type: string
+        planNo:
+          type: string
+        errorCode:
+          type: string
+        message:
+          type: string
+        traceId:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    CalcStats:
+      type: object
+      required: [from, to, succeeded, failed, failureRate, p95DurationMs]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        succeeded:
+          type: integer
+        failed:
+          type: integer
+        failureRate:
+          type: number
+          format: double
+        p95DurationMs:
+          type: integer
+    ServiceHealth:
+      type: object
+      required: [name, status, checkedAt]
+      properties:
+        name:
+          type: string
+          example: iam-service
+        status:
+          type: string
+          enum: [UP, DEGRADED, DOWN]
+        latencyMs:
+          type: integer
+        checkedAt:
+          type: string
+          format: date-time
+        detail:
+          type: string
+    SyncJob:
+      type: object
+      required: [id, dataset, provider, status, startedAt, fetched, upserted, failed]
+      properties:
+        id:
+          type: string
+        dataset:
+          type: string
+          enum: [WEATHER, NOTAM]
+        provider:
+          type: string
+        status:
+          type: string
+          enum: [RUNNING, SUCCESS, FAILED, PARTIAL]
+        lastSuccessAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+        fetched:
+          type: integer
+        upserted:
+          type: integer
+        failed:
+          type: integer
+    MonitorCycleCounts:
+      type: object
+      required: [airports, runways, waypoints, airways, aircraftTypes, fuelPolicies]
+      properties:
+        airports:
+          type: integer
+        runways:
+          type: integer
+        waypoints:
+          type: integer
+        airways:
+          type: integer
+        aircraftTypes:
+          type: integer
+        fuelPolicies:
+          type: integer
+    MonitorCycle:
+      type: object
+      required: [counts]
+      properties:
+        airacCode:
+          type: string
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type: string
+          format: date-time
+        status:
+          type: string
+        publishedAt:
+          type: string
+          format: date-time
+        counts:
+          $ref: '#/components/schemas/MonitorCycleCounts'
+    DashboardKpis:
+      type: object
+      required: [tenantsTotal, tenantsActive, usersActive, calcUsedThisMonth,
+        calcQuotaThisMonth, calcSucceeded24h, calcFailed24h, calcFailureRate24h,
+        calcP95DurationMs24h]
+      properties:
+        tenantsTotal:
+          type: integer
+        tenantsActive:
+          type: integer
+        usersActive:
+          type: integer
+        calcUsedThisMonth:
+          type: integer
+        calcQuotaThisMonth:
+          type: integer
+        calcSucceeded24h:
+          type: integer
+        calcFailed24h:
+          type: integer
+        calcFailureRate24h:
+          type: number
+          format: double
+        calcP95DurationMs24h:
+          type: integer
+    DashboardSummary:
+      type: object
+      required: [generatedAt, kpis, services, recentJobs, recentAudit, degradedSections]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        kpis:
+          $ref: '#/components/schemas/DashboardKpis'
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceHealth'
+        recentJobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncJob'
+        recentAudit:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        activeCycle:
+          $ref: '#/components/schemas/MonitorCycle'
+        degradedSections:
+          type: array
+          items:
+            type: string
+          example: [CALC_STATS, SERVICE_HEALTH]
+    DashboardSummaryResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/DashboardSummary'
+        traceId:
+          type: string
+    UsageSummary:
+      type: object
+      required: [calcUsedThisMonth, calcQuotaThisMonth, utilizationPct, tenantsActive, usersActive]
+      properties:
+        calcUsedThisMonth:
+          type: integer
+        calcQuotaThisMonth:
+          type: integer
+        utilizationPct:
+          type: number
+          format: double
+        tenantsActive:
+          type: integer
+        usersActive:
+          type: integer
+    MonitorOverview:
+      type: object
+      required: [generatedAt, calc24h, calcThisMonth, usage, services, degradedSections]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        calc24h:
+          $ref: '#/components/schemas/CalcStats'
+        calcThisMonth:
+          $ref: '#/components/schemas/CalcStats'
+        usage:
+          $ref: '#/components/schemas/UsageSummary'
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceHealth'
+        activeCycle:
+          $ref: '#/components/schemas/MonitorCycle'
+        degradedSections:
+          type: array
+          items:
+            type: string
+    MonitorOverviewResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MonitorOverview'
+        traceId:
+          type: string
+    MonitorServiceList:
+      type: object
+      required: [generatedAt, items]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceHealth'
+    MonitorServicesResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MonitorServiceList'
+        traceId:
+          type: string
+    MonitorJobList:
+      type: object
+      required: [generatedAt, items, degraded]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncJob'
+        degraded:
+          type: boolean
+          description: aero-info 不可用时为 true，items 为空列表
+    MonitorJobsResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MonitorJobList'
+        traceId:
+          type: string
+    MonitorCalcTasks:
+      type: object
+      required: [from, to, queued, running, succeeded, failed, failureRate, p95DurationMs, failures, degraded]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        queued:
+          type: integer
+        running:
+          type: integer
+        succeeded:
+          type: integer
+        failed:
+          type: integer
+        failureRate:
+          type: number
+          format: double
+        p95DurationMs:
+          type: integer
+        failures:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalcFailure'
+        degraded:
+          type: boolean
+          description: flightplan 不可用时为 true，指标为 0 且 failures 为空
+    MonitorCalcTasksResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MonitorCalcTasks'
+        traceId:
+          type: string
+    ApiUsageRow:
+      type: object
+      required: [key, label, count]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        tenantId:
+          type: string
+        date:
+          type: string
+          format: date
+        count:
+          type: integer
+          format: int64
+    MonitorApiUsage:
+      type: object
+      required: [from, to, groupBy, total, items]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        groupBy:
+          type: string
+          enum: [TENANT, DAY]
+        total:
+          type: integer
+          format: int64
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiUsageRow'
+    MonitorApiUsageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/MonitorApiUsage'
         traceId:
           type: string

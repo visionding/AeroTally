@@ -1,6 +1,19 @@
 import { http, HttpResponse } from 'msw';
 import demoData from '../../../../fixtures/auth/demo-accounts.json';
 import type {
+  AdminTenant,
+  ApiUsageRow,
+  CalcFailure,
+  CalcStats,
+  DashboardKpis,
+  DashboardSummary,
+  MonitorApiUsage,
+  MonitorCalcTasks,
+  MonitorCycle,
+  MonitorJobList,
+  MonitorOverview,
+  ServiceHealth,
+  SyncJob,
   AuthSession,
   AuthSessionResult,
   ErrorResponse,
@@ -10,6 +23,7 @@ import type {
   MeResult,
   MessageResult,
   Notification,
+  PlatformUser,
   SsoProviderListResult,
   SsoStartResult,
   SubscriptionOrder,
@@ -17,6 +31,9 @@ import type {
   SubscriptionOrderResult,
   SubscriptionPlan,
   SubscriptionPlanListResult,
+  SubscriptionPlanResult,
+  SubscriptionRecord,
+  SubscriptionRecordPageResult,
   TeamInvitation,
   TeamInvitationRoleCode,
   TeamInvitationStatus,
@@ -52,8 +69,16 @@ import type {
   UpdateFlightPlanRequest,
 } from '../generated/flightplan-model';
 import type {
+  AirwayDetail,
+  AirwayUpsertRequest,
+  AiracCycleSummary,
+  AiracImportError,
+  AiracImportJob,
   AirportDetail,
   AirportSummary,
+  AirportUpsertRequest,
+  Waypoint,
+  WaypointUpsertRequest,
 } from '../generated/navdata-model';
 import {
   MOCK_AIRCRAFT_TYPES,
@@ -128,7 +153,12 @@ const mockAuditLogs: AuditLogEntry[] = [
     resourceId: 'usr_2',
     result: 'SUCCESS',
     traceId: TRACE_ID,
-    detail: { email: 'admin@demo.aero', tenantCode: 'demo', clientIp: '127.0.0.1', platformAdmin: false },
+    detail: {
+      email: 'admin@demo.aero',
+      tenantCode: 'demo',
+      clientIp: '127.0.0.1',
+      platformAdmin: false,
+    },
     createdAt: '2026-12-24T02:30:00Z',
   },
   {
@@ -144,7 +174,11 @@ const mockAuditLogs: AuditLogEntry[] = [
     resourceId: 'usr_3',
     result: 'FAILURE',
     traceId: TRACE_ID,
-    detail: { email: 'dispatcher@demo.aero', clientIp: '10.20.30.40', reason: 'INVALID_CREDENTIALS' },
+    detail: {
+      email: 'dispatcher@demo.aero',
+      clientIp: '10.20.30.40',
+      reason: 'INVALID_CREDENTIALS',
+    },
     createdAt: '2026-12-23T15:12:00Z',
   },
   {
@@ -160,7 +194,12 @@ const mockAuditLogs: AuditLogEntry[] = [
     resourceId: 'usr_5',
     result: 'SUCCESS',
     traceId: TRACE_ID,
-    detail: { email: 'admin@north.aero', tenantCode: 'north', clientIp: '10.20.30.41', platformAdmin: false },
+    detail: {
+      email: 'admin@north.aero',
+      tenantCode: 'north',
+      clientIp: '10.20.30.41',
+      platformAdmin: false,
+    },
     createdAt: '2026-12-23T08:10:00Z',
   },
   {
@@ -354,10 +393,7 @@ function isActor(value: MockActor | ReturnType<typeof error>): value is MockActo
   return !(value instanceof Response);
 }
 
-function authenticate(
-  request: Request,
-  permission?: string,
-): MockActor | ReturnType<typeof error> {
+function authenticate(request: Request, permission?: string): MockActor | ReturnType<typeof error> {
   const found = findByAccessToken(bearer(request));
   if (!found) {
     return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
@@ -381,7 +417,6 @@ function validationError(issues: MockValidationIssue[]) {
     issues.map((issue) => ({ field: issue.field, message: issue.message })),
   );
 }
-
 
 interface MockTeamMember {
   id: string;
@@ -446,6 +481,7 @@ const PLATFORM_ROLES = [
     permissions: [
       'audit:read',
       'monitor:read',
+      'navdata:read',
       'navdata:write',
       'setting:manage',
       'tenant:manage',
@@ -722,6 +758,7 @@ interface MockSubscriptionState {
   endsAt: string | null;
   calcQuotaMonthly: number;
   calcUsed: number;
+  quotaOverride?: number | null;
   features: Record<string, boolean>;
 }
 
@@ -735,7 +772,10 @@ interface MockUsageRecord {
   status: 'SUCCEEDED' | 'REFUNDED';
 }
 
-function buildMockUsage(tenantCode: string, count: number): { used: number; records: MockUsageRecord[] } {
+function buildMockUsage(
+  tenantCode: string,
+  count: number,
+): { used: number; records: MockUsageRecord[] } {
   const records: MockUsageRecord[] = [];
   const now = Date.now();
   for (let i = 0; i < count; i += 1) {
@@ -785,24 +825,30 @@ const mockSubscriptions: Record<string, MockSubscriptionState> = {
 
 const mockSubscriptionPlans: SubscriptionPlan[] = [
   {
+    id: 'pl_1',
     code: 'starter',
     name: '入门版',
+    description: '适合小型航司试用水算，含基础机队与航行数据。',
     priceCents: 0,
     calcQuotaMonthly: 100,
     features: { fleet: true, baselineData: true },
     status: 'ACTIVE',
   },
   {
+    id: 'pl_2',
     code: 'pro',
     name: '专业版',
+    description: '面向签派团队的日常生产套餐。',
     priceCents: 29900,
     calcQuotaMonthly: 1000,
     features: { fleet: true, baselineData: true, apiKeys: true },
     status: 'ACTIVE',
   },
   {
+    id: 'pl_3',
     code: 'enterprise',
     name: '企业版',
+    description: '含 Webhook、审计日志与优先支持。',
     priceCents: 99900,
     calcQuotaMonthly: 10000,
     features: {
@@ -816,6 +862,46 @@ const mockSubscriptionPlans: SubscriptionPlan[] = [
     status: 'ACTIVE',
   },
 ];
+
+interface MockAdminTenantState {
+  id: string;
+  code: string;
+  name: string;
+  status: AdminTenant['status'];
+  createdAt: string;
+}
+
+const mockAdminTenants: MockAdminTenantState[] = [
+  {
+    id: 'tn_1',
+    code: 'demo',
+    name: '云途航空',
+    status: 'ACTIVE',
+    createdAt: '2026-11-01T00:00:00Z',
+  },
+  {
+    id: 'tn_2',
+    code: 'north',
+    name: '北域通航',
+    status: 'ACTIVE',
+    createdAt: '2026-11-05T00:00:00Z',
+  },
+];
+
+const mockPlatformUsers: PlatformUser[] = [
+  {
+    id: 'usr_1',
+    email: 'admin@aerotally.dev',
+    displayName: '平台管理员',
+    roles: ['PLATFORM_ADMIN'],
+    status: 'ACTIVE',
+    createdAt: '2026-11-01T00:00:00Z',
+  },
+];
+
+let mockTenantCounter = 2;
+let mockSubscriptionPlanCounter = 3;
+let mockPlatformUserCounter = 1;
 
 interface MockSubscriptionOrderState {
   orderNo: string;
@@ -847,7 +933,10 @@ function toMockSubscriptionOrder(order: MockSubscriptionOrderState): Subscriptio
 }
 
 function nextMockOrderNo(): string {
-  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:TZ.]/g, '')
+    .slice(0, 14);
   const suffix = Math.random().toString(16).slice(2, 8).padEnd(6, '0').toUpperCase();
   return `ORD-${stamp}-${suffix}`;
 }
@@ -866,12 +955,7 @@ function toMockTeamMember(member: MockTeamMember) {
 }
 
 function generateInitialPassword(): string {
-  const pools = [
-    'ABCDEFGHJKLMNPQRSTUVWXYZ',
-    'abcdefghijkmnopqrstuvwxyz',
-    '23456789',
-    '!@#$%^&*',
-  ];
+  const pools = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%^&*'];
   const all = pools.join('');
   const chars: string[] = pools.map((pool) => pool[Math.floor(Math.random() * pool.length)]);
   while (chars.length < 12) {
@@ -882,6 +966,239 @@ function generateInitialPassword(): string {
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');
+}
+
+function authenticatePlatformAdmin(request: Request): MockActor | ReturnType<typeof error> {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  if (!me.permissions.includes('tenant:manage')) {
+    return error(403, 'FORBIDDEN', '缺少 tenant:manage 权限');
+  }
+  return { me, tenantCode: me.tenant?.code ?? '', userId: me.user.id };
+}
+
+function parseAdminPage(url: URL): { page: number; size: number } | ReturnType<typeof error> {
+  const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
+  const size = Number.parseInt(url.searchParams.get('size') ?? '20', 10);
+  if (!Number.isInteger(page) || page < 1 || page > 10000) {
+    return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+      { field: 'page', message: 'page 必须为 1–10000 的整数' },
+    ]);
+  }
+  if (!Number.isInteger(size) || size < 1 || size > 100) {
+    return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+      { field: 'size', message: 'size 必须为 1–100 的整数' },
+    ]);
+  }
+  return { page, size };
+}
+
+function toAdminTenant(tenant: MockAdminTenantState): AdminTenant {
+  const subscription = mockSubscriptions[tenant.code];
+  const used = subscription?.calcUsed ?? 0;
+  const quota = subscription?.calcQuotaMonthly ?? 0;
+  const plan = subscription
+    ? mockSubscriptionPlans.find((item) => item.code === subscription.planCode)
+    : undefined;
+  return {
+    id: tenant.id,
+    code: tenant.code,
+    name: tenant.name,
+    status: tenant.status,
+    planCode: subscription?.planCode ?? plan?.code ?? null,
+    planName: subscription?.planName ?? plan?.name ?? null,
+    calcQuotaMonthly: quota,
+    calcUsed: used,
+    remaining: Math.max(0, quota - used),
+    quotaOverride: subscription?.quotaOverride ?? null,
+    startsAt: subscription?.startsAt ?? null,
+    endsAt: subscription?.endsAt ?? null,
+    memberCount: mockTeamMembers.filter((member) => member.tenantCode === tenant.code).length,
+    createdAt: tenant.createdAt,
+  };
+}
+
+function toSubscriptionRecord(tenant: MockAdminTenantState): SubscriptionRecord | null {
+  const subscription = mockSubscriptions[tenant.code];
+  if (!subscription) return null;
+  return {
+    tenantId: tenant.id,
+    tenantCode: tenant.code,
+    tenantName: tenant.name,
+    planCode: subscription.planCode,
+    planName: subscription.planName,
+    status: subscription.status === 'ACTIVE' ? 'ACTIVE' : 'EXPIRED',
+    calcQuotaMonthly: subscription.calcQuotaMonthly,
+    calcUsed: subscription.calcUsed,
+    startsAt: subscription.startsAt,
+    endsAt: subscription.endsAt,
+  };
+}
+
+function authenticateMonitor(request: Request): MockActor | ReturnType<typeof error> {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  if (!me.permissions.includes('monitor:read')) {
+    return error(403, 'FORBIDDEN', '缺少 monitor:read 权限');
+  }
+  return { me, tenantCode: me.tenant?.code ?? '', userId: me.user.id };
+}
+
+function mockMonitorCycle(): MonitorCycle {
+  return {
+    airacCode: MOCK_NAVDATA_CYCLE.airacCode,
+    effectiveFrom: MOCK_NAVDATA_CYCLE.effectiveFrom,
+    effectiveTo: MOCK_NAVDATA_CYCLE.effectiveTo,
+    status: MOCK_NAVDATA_CYCLE.status,
+    publishedAt: MOCK_NAVDATA_CYCLE.publishedAt,
+    counts: {
+      airports: MOCK_AIRPORTS.length,
+      runways: MOCK_AIRPORTS.reduce((sum, airport) => sum + (airport.runways?.length ?? 0), 0),
+      waypoints: MOCK_WAYPOINTS.length,
+      airways: MOCK_AIRWAYS.length,
+      aircraftTypes: MOCK_AIRCRAFT_TYPES.length,
+      fuelPolicies: MOCK_FUEL_POLICIES.length,
+    },
+  };
+}
+
+function mockMonitorServices(): ServiceHealth[] {
+  const checkedAt = new Date().toISOString();
+  return [
+    { name: 'gateway-service', status: 'UP', latencyMs: 4, checkedAt },
+    { name: 'iam-service', status: 'UP', latencyMs: 6, checkedAt },
+    { name: 'navdata-service', status: 'UP', latencyMs: 8, checkedAt },
+    { name: 'aero-info-service', status: 'UP', latencyMs: 9, checkedAt },
+    { name: 'flightplan-service', status: 'UP', latencyMs: 11, checkedAt },
+  ];
+}
+
+function mockSyncJobs(now = new Date()): SyncJob[] {
+  const iso = (offsetMs: number) => new Date(now.getTime() - offsetMs).toISOString();
+  return [
+    {
+      id: 'sr_2',
+      dataset: 'WEATHER',
+      provider: 'MOCK',
+      status: 'SUCCESS',
+      lastSuccessAt: iso(60_000),
+      startedAt: iso(61_000),
+      finishedAt: iso(60_000),
+      durationMs: 1000,
+      fetched: 12,
+      upserted: 0,
+      failed: 0,
+    },
+    {
+      id: 'sr_1',
+      dataset: 'NOTAM',
+      provider: 'MOCK',
+      status: 'SUCCESS',
+      lastSuccessAt: iso(180_000),
+      startedAt: iso(181_200),
+      finishedAt: iso(180_000),
+      durationMs: 1200,
+      fetched: 5,
+      upserted: 0,
+      failed: 0,
+    },
+  ];
+}
+
+function mockCalcFailures(now = new Date()): CalcFailure[] {
+  return [
+    {
+      planId: 'fp_failed_1',
+      planNo: 'FP-20261224-0901',
+      errorCode: 'VALIDATION_ERROR',
+      message: '航路 A593 在航路点 WHA 后缺少连续航段',
+      traceId: TRACE_ID,
+      occurredAt: new Date(now.getTime() - 3_600_000).toISOString(),
+    },
+  ];
+}
+
+function mockCalcStats(from: Date, to: Date): CalcStats {
+  return {
+    from: from.toISOString(),
+    to: to.toISOString(),
+    succeeded: 14,
+    failed: 1,
+    failureRate: 0.0667,
+    p95DurationMs: 640,
+  };
+}
+
+function mockMonitorUsage(calc: CalcStats): DashboardKpis & { utilizationPct: number } {
+  const activeSubscriptions = Object.values(mockSubscriptions).filter(
+    (subscription) => subscription.status === 'ACTIVE',
+  );
+  const calcUsedThisMonth = activeSubscriptions.reduce(
+    (sum, subscription) => sum + subscription.calcUsed,
+    0,
+  );
+  const calcQuotaThisMonth = activeSubscriptions.reduce(
+    (sum, subscription) => sum + subscription.calcQuotaMonthly,
+    0,
+  );
+  const usersActive = new Set(
+    mockTeamMembers.filter((member) => member.status === 'ACTIVE').map((member) => member.userId),
+  ).size;
+  return {
+    tenantsTotal: mockAdminTenants.length,
+    tenantsActive: mockAdminTenants.filter((tenant) => tenant.status === 'ACTIVE').length,
+    usersActive,
+    calcUsedThisMonth,
+    calcQuotaThisMonth,
+    calcSucceeded24h: calc.succeeded,
+    calcFailed24h: calc.failed,
+    calcFailureRate24h: calc.failureRate,
+    calcP95DurationMs24h: calc.p95DurationMs,
+    utilizationPct:
+      calcQuotaThisMonth > 0 ? Math.round((calcUsedThisMonth * 1000) / calcQuotaThisMonth) / 10 : 0,
+  };
+}
+
+function parseMonitorRange(
+  url: URL,
+  defaultDays: number,
+): { from: Date; to: Date } | ReturnType<typeof validationError> {
+  const toRaw = url.searchParams.get('to');
+  const fromRaw = url.searchParams.get('from');
+  const to = toRaw ? new Date(toRaw) : new Date();
+  if (Number.isNaN(to.getTime())) {
+    return validationError([{ field: 'to', message: '结束时间格式无效' }]);
+  }
+  const from = fromRaw ? new Date(fromRaw) : new Date(to.getTime() - defaultDays * 86_400_000);
+  if (Number.isNaN(from.getTime())) {
+    return validationError([{ field: 'from', message: '开始时间格式无效' }]);
+  }
+  if (from.getTime() >= to.getTime()) {
+    return validationError([{ field: 'from', message: '开始时间必须早于结束时间' }]);
+  }
+  if (to.getTime() - from.getTime() > 366 * 86_400_000) {
+    return validationError([{ field: 'from', message: '时间范围不能超过 366 天' }]);
+  }
+  return { from, to };
+}
+
+function toMockSubscriptionPlan(plan: SubscriptionPlan): SubscriptionPlan {
+  return {
+    id: plan.id,
+    code: plan.code,
+    name: plan.name,
+    ...(plan.description ? { description: plan.description } : {}),
+    priceCents: plan.priceCents,
+    calcQuotaMonthly: plan.calcQuotaMonthly,
+    features: { ...plan.features },
+    status: plan.status,
+  };
 }
 
 function mockTenantUsageSummary(tenantCode: string) {
@@ -1424,7 +1741,10 @@ table{border-collapse:collapse;width:100%;font-size:12px;}th,td{border:1px solid
 function buildMinimalPdf(lines: string[]): Blob {
   const ascii = lines.map((line) => line.replace(/[^\x20-\x7E]/g, '?'));
   const content = `BT /F1 10 Tf 40 790 Td 14 TL ${ascii
-    .map((line) => `(${line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')}) Tj T*`)
+    .map(
+      (line) =>
+        `(${line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')}) Tj T*`,
+    )
     .join(' ')} ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -1446,6 +1766,496 @@ function buildMinimalPdf(lines: string[]): Blob {
   }
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   return new Blob([pdf], { type: 'application/pdf' });
+}
+
+function authenticateNavdata(
+  request: Request,
+  permission: string,
+): MockActor | ReturnType<typeof error> {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  if (!me.permissions.includes(permission)) {
+    return error(403, 'FORBIDDEN', `缺少 ${permission} 权限`);
+  }
+  return { me, tenantCode: me.tenant?.code ?? '', userId: me.user.id };
+}
+
+interface NavdataStagedPayload {
+  airports: AirportUpsertRequest[];
+  waypoints: WaypointUpsertRequest[];
+  airways: AirwayUpsertRequest[];
+}
+
+const mockNavdataAirports: AirportDetail[] = MOCK_AIRPORTS.map((item) => ({
+  ...item,
+  runways: item.runways.map((runway) => ({ ...runway })),
+}));
+const mockNavdataWaypoints: Waypoint[] = MOCK_WAYPOINTS.map((item) => ({ ...item }));
+const mockNavdataAirways: AirwayDetail[] = MOCK_AIRWAYS.map((item) => ({
+  ...item,
+  segments: item.segments.map((segment) => ({ ...segment })),
+}));
+const mockNavdataCycles: AiracCycleSummary[] = [
+  {
+    id: 'cy_1',
+    airacCode: MOCK_NAVDATA_CYCLE.airacCode,
+    effectiveFrom: MOCK_NAVDATA_CYCLE.effectiveFrom,
+    effectiveTo: MOCK_NAVDATA_CYCLE.effectiveTo,
+    status: 'ACTIVE',
+    publishedAt: MOCK_NAVDATA_CYCLE.publishedAt,
+    airports: mockNavdataAirports.length,
+    airways: mockNavdataAirways.length,
+    waypoints: mockNavdataWaypoints.length,
+  },
+  {
+    id: 'cy_2',
+    airacCode: 'DEMO-2601',
+    effectiveFrom: '2026-10-01T00:00:00Z',
+    effectiveTo: '2026-11-30T23:59:59Z',
+    status: 'EXPIRED',
+    publishedAt: '2026-09-25T00:00:00Z',
+    airports: 27,
+    airways: 78,
+    waypoints: 294,
+  },
+];
+const mockAiracJobs = new Map<string, AiracImportJob>();
+const mockAiracStaged = new Map<string, NavdataStagedPayload>();
+let mockNavdataAirwayCounter = 100;
+let mockNavdataCycleCounter = 3;
+let mockAiracJobCounter = 1;
+
+async function readJsonBody<T>(request: Request): Promise<T | Response> {
+  try {
+    const body: unknown = await request.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return error(400, 'VALIDATION_ERROR', '请求体必须为 JSON 对象');
+    }
+    return body as T;
+  } catch {
+    return error(400, 'VALIDATION_ERROR', '请求体不是有效的 JSON');
+  }
+}
+
+function validateAirportRequest(
+  payload: AirportUpsertRequest,
+  requireIcao: boolean,
+): MockValidationIssue[] {
+  const issues: MockValidationIssue[] = [];
+  if (requireIcao || payload.icao !== undefined) {
+    if (typeof payload.icao !== 'string' || !/^[A-Z]{4}$/.test(payload.icao)) {
+      issues.push({ field: 'icao', message: 'ICAO 代码必须为 4 位大写字母' });
+    }
+  }
+  if (payload.iata !== undefined && payload.iata !== null && payload.iata !== '') {
+    if (typeof payload.iata !== 'string' || !/^[A-Z]{3}$/.test(payload.iata)) {
+      issues.push({ field: 'iata', message: 'IATA 代码必须为 3 位大写字母' });
+    }
+  }
+  if (typeof payload.name !== 'string' || !payload.name.trim() || payload.name.length > 128) {
+    issues.push({ field: 'name', message: '名称必填且不超过 128 个字符' });
+  }
+  if (typeof payload.city !== 'string' || !payload.city.trim() || payload.city.length > 64) {
+    issues.push({ field: 'city', message: '城市必填且不超过 64 个字符' });
+  }
+  if (
+    typeof payload.country !== 'string' ||
+    !payload.country.trim() ||
+    payload.country.length > 64
+  ) {
+    issues.push({ field: 'country', message: '国家必填且不超过 64 个字符' });
+  }
+  if (
+    typeof payload.lat !== 'number' ||
+    !Number.isFinite(payload.lat) ||
+    payload.lat < -90 ||
+    payload.lat > 90
+  ) {
+    issues.push({ field: 'lat', message: '纬度必须在 -90 到 90 之间' });
+  }
+  if (
+    typeof payload.lon !== 'number' ||
+    !Number.isFinite(payload.lon) ||
+    payload.lon < -180 ||
+    payload.lon > 180
+  ) {
+    issues.push({ field: 'lon', message: '经度必须在 -180 到 180 之间' });
+  }
+  if (
+    typeof payload.elevationFt !== 'number' ||
+    !Number.isFinite(payload.elevationFt) ||
+    payload.elevationFt < -1000 ||
+    payload.elevationFt > 20000
+  ) {
+    issues.push({ field: 'elevationFt', message: '标高必须在 -1000 到 20000 英尺之间' });
+  }
+  if (payload.tz !== undefined && payload.tz !== null && payload.tz.length > 64) {
+    issues.push({ field: 'tz', message: '时区不超过 64 个字符' });
+  }
+  if (payload.runways !== undefined) {
+    if (!Array.isArray(payload.runways) || payload.runways.length > 20) {
+      issues.push({ field: 'runways', message: '跑道数量必须在 0 到 20 条之间' });
+    } else {
+      const seen = new Set<string>();
+      payload.runways.forEach((runway, index) => {
+        const prefix = `runways[${index}]`;
+        if (typeof runway.designator !== 'string' || !/^[0-9A-Z/]{1,8}$/.test(runway.designator)) {
+          issues.push({
+            field: `${prefix}.designator`,
+            message: '跑道编号必须为 1–8 位大写字母、数字或斜杠',
+          });
+        } else if (seen.has(runway.designator)) {
+          issues.push({ field: `${prefix}.designator`, message: '跑道编号不能重复' });
+        } else {
+          seen.add(runway.designator);
+        }
+        if (
+          typeof runway.lengthM !== 'number' ||
+          !Number.isFinite(runway.lengthM) ||
+          runway.lengthM < 500 ||
+          runway.lengthM > 6000
+        ) {
+          issues.push({ field: `${prefix}.lengthM`, message: '跑道长度必须在 500 到 6000 米之间' });
+        }
+        if (
+          runway.headingDeg !== undefined &&
+          (typeof runway.headingDeg !== 'number' ||
+            !Number.isFinite(runway.headingDeg) ||
+            runway.headingDeg < 0 ||
+            runway.headingDeg > 360)
+        ) {
+          issues.push({ field: `${prefix}.headingDeg`, message: '跑道航向必须在 0 到 360 度之间' });
+        }
+        if (runway.surface !== undefined && runway.surface.length > 32) {
+          issues.push({ field: `${prefix}.surface`, message: '道面不超过 32 个字符' });
+        }
+      });
+    }
+  }
+  return issues;
+}
+
+function normalizeAirwaySegment(
+  segment: AirwayUpsertRequest['segments'][number],
+): AirwayDetail['segments'][number] {
+  return {
+    seq: segment.seq,
+    fromIdent: segment.fromIdent.trim().toUpperCase(),
+    toIdent: segment.toIdent.trim().toUpperCase(),
+    distanceNm: segment.distanceNm,
+    ...(segment.routeType?.trim() ? { routeType: segment.routeType.trim() } : {}),
+  };
+}
+
+function applyAirportPayload(payload: AirportUpsertRequest, icao: string): AirportDetail {
+  const detail: AirportDetail = {
+    icao,
+    ...(payload.iata?.trim() ? { iata: payload.iata.trim().toUpperCase() } : {}),
+    name: payload.name.trim(),
+    city: payload.city.trim(),
+    country: payload.country.trim(),
+    lat: payload.lat,
+    lon: payload.lon,
+    elevationFt: payload.elevationFt,
+    ...(payload.tz?.trim() ? { tz: payload.tz.trim() } : {}),
+    status: 'ACTIVE',
+    runways: (payload.runways ?? []).map((runway) => ({
+      designator: runway.designator.trim().toUpperCase(),
+      lengthM: runway.lengthM,
+      ...(runway.headingDeg !== undefined && runway.headingDeg !== null
+        ? { headingDeg: runway.headingDeg }
+        : {}),
+      ...(runway.surface?.trim() ? { surface: runway.surface.trim() } : {}),
+      ils: Boolean(runway.ils),
+    })),
+  };
+  const index = mockNavdataAirports.findIndex((item) => item.icao === icao);
+  if (index >= 0) {
+    mockNavdataAirports[index] = detail;
+  } else {
+    mockNavdataAirports.push(detail);
+  }
+  return detail;
+}
+
+function validateWaypointRequest(
+  payload: WaypointUpsertRequest,
+  requireIdent: boolean,
+): MockValidationIssue[] {
+  const issues: MockValidationIssue[] = [];
+  if (requireIdent || payload.ident !== undefined) {
+    if (typeof payload.ident !== 'string' || !/^[A-Z0-9]{1,5}$/.test(payload.ident)) {
+      issues.push({ field: 'ident', message: '航路点标识必须为 1–5 位大写字母或数字' });
+    }
+  }
+  if (
+    typeof payload.lat !== 'number' ||
+    !Number.isFinite(payload.lat) ||
+    payload.lat < -90 ||
+    payload.lat > 90
+  ) {
+    issues.push({ field: 'lat', message: '纬度必须在 -90 到 90 之间' });
+  }
+  if (
+    typeof payload.lon !== 'number' ||
+    !Number.isFinite(payload.lon) ||
+    payload.lon < -180 ||
+    payload.lon > 180
+  ) {
+    issues.push({ field: 'lon', message: '经度必须在 -180 到 180 之间' });
+  }
+  if (
+    payload.type !== undefined &&
+    (typeof payload.type !== 'string' || payload.type.length > 16)
+  ) {
+    issues.push({ field: 'type', message: '类型不超过 16 个字符' });
+  }
+  if (payload.region !== undefined && payload.region !== null && payload.region.length > 32) {
+    issues.push({ field: 'region', message: '区域不超过 32 个字符' });
+  }
+  return issues;
+}
+
+function applyWaypointPayload(payload: WaypointUpsertRequest, ident: string): Waypoint {
+  const waypoint: Waypoint = {
+    ident,
+    lat: payload.lat,
+    lon: payload.lon,
+    type: payload.type?.trim() || 'FIX',
+    ...(payload.region?.trim() ? { region: payload.region.trim() } : {}),
+  };
+  const index = mockNavdataWaypoints.findIndex((item) => item.ident === ident);
+  if (index >= 0) {
+    mockNavdataWaypoints[index] = waypoint;
+  } else {
+    mockNavdataWaypoints.push(waypoint);
+  }
+  return waypoint;
+}
+
+function validateAirwayRequest(payload: AirwayUpsertRequest): MockValidationIssue[] {
+  const issues: MockValidationIssue[] = [];
+  if (typeof payload.designator !== 'string' || !/^[A-Z0-9]{1,8}$/.test(payload.designator)) {
+    issues.push({ field: 'designator', message: '航路代号必须为 1–8 位大写字母或数字' });
+  }
+  if (
+    payload.type !== undefined &&
+    (typeof payload.type !== 'string' || payload.type.length > 16)
+  ) {
+    issues.push({ field: 'type', message: '类型不超过 16 个字符' });
+  }
+  if (
+    payload.lowerFt !== undefined &&
+    payload.lowerFt !== null &&
+    (typeof payload.lowerFt !== 'number' ||
+      !Number.isFinite(payload.lowerFt) ||
+      payload.lowerFt < 0)
+  ) {
+    issues.push({ field: 'lowerFt', message: '下限高度必须大于等于 0' });
+  }
+  if (
+    payload.upperFt !== undefined &&
+    payload.upperFt !== null &&
+    (typeof payload.upperFt !== 'number' ||
+      !Number.isFinite(payload.upperFt) ||
+      payload.upperFt < 0)
+  ) {
+    issues.push({ field: 'upperFt', message: '上限高度必须大于等于 0' });
+  }
+  if (
+    typeof payload.lowerFt === 'number' &&
+    typeof payload.upperFt === 'number' &&
+    payload.lowerFt > payload.upperFt
+  ) {
+    issues.push({ field: 'upperFt', message: '上限高度不能低于下限高度' });
+  }
+  if (
+    !Array.isArray(payload.segments) ||
+    payload.segments.length < 1 ||
+    payload.segments.length > 500
+  ) {
+    issues.push({ field: 'segments', message: '航段数量必须在 1 到 500 之间' });
+    return issues;
+  }
+  const seenSeq = new Set<number>();
+  payload.segments.forEach((segment, index) => {
+    const prefix = `segments[${index}]`;
+    if (typeof segment.seq !== 'number' || !Number.isInteger(segment.seq) || segment.seq < 1) {
+      issues.push({ field: `${prefix}.seq`, message: '序号必须为大于等于 1 的整数' });
+    } else if (seenSeq.has(segment.seq)) {
+      issues.push({ field: `${prefix}.seq`, message: '航段序号不能重复' });
+    } else {
+      seenSeq.add(segment.seq);
+    }
+    if (typeof segment.fromIdent !== 'string' || !segment.fromIdent.trim()) {
+      issues.push({ field: `${prefix}.fromIdent`, message: '起点标识必填' });
+    }
+    if (typeof segment.toIdent !== 'string' || !segment.toIdent.trim()) {
+      issues.push({ field: `${prefix}.toIdent`, message: '终点标识必填' });
+    }
+    if (
+      typeof segment.distanceNm !== 'number' ||
+      !Number.isFinite(segment.distanceNm) ||
+      segment.distanceNm <= 0
+    ) {
+      issues.push({ field: `${prefix}.distanceNm`, message: '航段距离必须大于 0' });
+    }
+    if (segment.routeType !== undefined && segment.routeType.length > 16) {
+      issues.push({ field: `${prefix}.routeType`, message: '航路类型不超过 16 个字符' });
+    }
+  });
+  return issues;
+}
+
+function applyAirwayPayload(payload: AirwayUpsertRequest, id: string): AirwayDetail {
+  const airway: AirwayDetail = {
+    id,
+    designator: payload.designator.trim().toUpperCase(),
+    type: payload.type?.trim() || 'RNAV',
+    ...(payload.lowerFt !== undefined && payload.lowerFt !== null
+      ? { lowerFt: payload.lowerFt }
+      : {}),
+    ...(payload.upperFt !== undefined && payload.upperFt !== null
+      ? { upperFt: payload.upperFt }
+      : {}),
+    segments: [...payload.segments]
+      .sort((a, b) => a.seq - b.seq)
+      .map((segment) => normalizeAirwaySegment(segment)),
+  };
+  const index = mockNavdataAirways.findIndex((item) => item.id === id);
+  if (index >= 0) {
+    mockNavdataAirways[index] = airway;
+  } else {
+    mockNavdataAirways.push(airway);
+  }
+  return airway;
+}
+
+interface ParsedAiracContent {
+  payload?: NavdataStagedPayload;
+  errors: AiracImportError[];
+  processed: number;
+  failed: number;
+}
+
+function parseAiracJson(text: string): ParsedAiracContent {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {
+      errors: [{ row: 0, field: 'file', message: '文件不是有效的 JSON' }],
+      processed: 0,
+      failed: 1,
+    };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      errors: [{ row: 0, field: 'file', message: 'JSON 顶层必须为对象' }],
+      processed: 0,
+      failed: 1,
+    };
+  }
+  const root = parsed as Record<string, unknown>;
+  const payload: NavdataStagedPayload = { airports: [], waypoints: [], airways: [] };
+  const errors: AiracImportError[] = [];
+  const pushError = (row: number, field: string, message: string) => {
+    if (errors.length < 20) {
+      errors.push({ row, field, message });
+    }
+  };
+  let processed = 0;
+  let failed = 0;
+
+  const airports = root.airports;
+  if (airports !== undefined) {
+    if (!Array.isArray(airports)) {
+      failed += 1;
+      pushError(0, 'airports', 'airports 必须为数组');
+    } else {
+      airports.forEach((entry, index) => {
+        processed += 1;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          failed += 1;
+          pushError(index + 1, `airports[${index}]`, '机场条目必须为对象');
+          return;
+        }
+        const issues = validateAirportRequest(entry as AirportUpsertRequest, true);
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(index + 1, `airports[${index}].${issue.field}`, issue.message),
+          );
+        } else {
+          payload.airports.push(entry as AirportUpsertRequest);
+        }
+      });
+    }
+  }
+
+  const waypoints = root.waypoints;
+  if (waypoints !== undefined) {
+    if (!Array.isArray(waypoints)) {
+      failed += 1;
+      pushError(0, 'waypoints', 'waypoints 必须为数组');
+    } else {
+      waypoints.forEach((entry, index) => {
+        processed += 1;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          failed += 1;
+          pushError(index + 1, `waypoints[${index}]`, '航路点条目必须为对象');
+          return;
+        }
+        const issues = validateWaypointRequest(entry as WaypointUpsertRequest, true);
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(index + 1, `waypoints[${index}].${issue.field}`, issue.message),
+          );
+        } else {
+          payload.waypoints.push(entry as WaypointUpsertRequest);
+        }
+      });
+    }
+  }
+
+  const airways = root.airways;
+  if (airways !== undefined) {
+    if (!Array.isArray(airways)) {
+      failed += 1;
+      pushError(0, 'airways', 'airways 必须为数组');
+    } else {
+      airways.forEach((entry, index) => {
+        processed += 1;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          failed += 1;
+          pushError(index + 1, `airways[${index}]`, '航路条目必须为对象');
+          return;
+        }
+        const issues = validateAirwayRequest(entry as AirwayUpsertRequest);
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(index + 1, `airways[${index}].${issue.field}`, issue.message),
+          );
+        } else {
+          payload.airways.push(entry as AirwayUpsertRequest);
+        }
+      });
+    }
+  }
+
+  if (processed === 0 && errors.length === 0) {
+    failed = 1;
+    pushError(0, 'file', '至少需要包含 airports、waypoints 或 airways 中的一项');
+  }
+  if (failed > 0) {
+    return { errors, processed, failed };
+  }
+  return { payload, errors: [], processed, failed: 0 };
 }
 
 export const handlers = [
@@ -1551,9 +2361,7 @@ export const handlers = [
     if (params.providerCode !== 'mock') {
       return error(404, 'NOT_FOUND', '单点登录提供商不存在或未启用');
     }
-    return HttpResponse.json<SsoStartResult>(
-      ok({ authorizationUrl: '/sso/callback?mock=1' }),
-    );
+    return HttpResponse.json<SsoStartResult>(ok({ authorizationUrl: '/sso/callback?mock=1' }));
   }),
 
   http.post('*/api/v1/auth/sso/exchange', () => {
@@ -1573,9 +2381,10 @@ export const handlers = [
   }),
 
   http.post('*/api/v1/auth/accept-invitation', async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as
-      | { token?: string; password?: string }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      token?: string;
+      password?: string;
+    } | null;
     const token = (body?.token ?? '').trim();
     const password = body?.password ?? '';
     const issues: MockValidationIssue[] = [];
@@ -1683,9 +2492,11 @@ export const handlers = [
   http.post('*/api/v1/team/members', async ({ request }) => {
     const auth = authenticate(request, 'team:manage');
     if (!isActor(auth)) return auth;
-    const body = (await request.json().catch(() => null)) as
-      | { email?: string; displayName?: string; roleCode?: string }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      email?: string;
+      displayName?: string;
+      roleCode?: string;
+    } | null;
     if (!body) {
       return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
         { field: 'request', message: '请求体不能为空' },
@@ -1737,9 +2548,10 @@ export const handlers = [
       (item) => item.tenantCode === auth.tenantCode && item.id === id,
     );
     if (!member) return error(404, 'NOT_FOUND', '成员不存在');
-    const body = (await request.json().catch(() => null)) as
-      | { roleCode?: string; status?: string }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      roleCode?: string;
+      status?: string;
+    } | null;
     if (!body || (body.roleCode === undefined && body.status === undefined)) {
       return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
         { field: 'request', message: '至少提供 roleCode 或 status 之一' },
@@ -1810,9 +2622,11 @@ export const handlers = [
   http.post('*/api/v1/team/invitations', async ({ request }) => {
     const auth = authenticate(request, 'team:manage');
     if (!isActor(auth)) return auth;
-    const body = (await request.json().catch(() => null)) as
-      | { email?: string; displayName?: string; roleCode?: string }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      email?: string;
+      displayName?: string;
+      roleCode?: string;
+    } | null;
     if (!body) {
       return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
         { field: 'request', message: '请求体不能为空' },
@@ -1899,7 +2713,6 @@ export const handlers = [
     return HttpResponse.json(ok(toMockInvitation(invitation)));
   }),
 
-
   http.post('*/api/v1/audit-logs/search', async ({ request }) => {
     const auth = authenticateAudit(request);
     if (auth instanceof Response) return auth;
@@ -1928,9 +2741,7 @@ export const handlers = [
       rows = rows.filter((entry) => entry.tenantId === ownTenant);
     }
     const items = rows.slice((page - 1) * size, page * size);
-    return HttpResponse.json<AuditLogPageResult>(
-      ok({ items, page, size, total: rows.length }),
-    );
+    return HttpResponse.json<AuditLogPageResult>(ok({ items, page, size, total: rows.length }));
   }),
 
   http.post('*/api/v1/audit-logs/export', async ({ request }) => {
@@ -2060,10 +2871,19 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/subscription-plans', ({ request }) => {
-    const auth = authenticate(request, 'subscription:read');
-    if (!isActor(auth)) return auth;
+    const found = findByAccessToken(bearer(request));
+    if (!found) return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+    const me = meFor(found.account, found.membership);
+    const canRead = me.permissions.includes('subscription:read');
+    const canManage = me.permissions.includes('tenant:manage');
+    if (!canRead && !canManage) {
+      return error(403, 'FORBIDDEN', '缺少 subscription:read 或 tenant:manage 权限');
+    }
+    const items = canManage
+      ? mockSubscriptionPlans
+      : mockSubscriptionPlans.filter((plan) => plan.status === 'ACTIVE');
     return HttpResponse.json<SubscriptionPlanListResult>(
-      ok({ items: mockSubscriptionPlans.filter((plan) => plan.status === 'ACTIVE') }),
+      ok({ items: items.map(toMockSubscriptionPlan) }),
     );
   }),
 
@@ -2134,11 +2954,521 @@ export const handlers = [
         subscription.status = 'ACTIVE';
         subscription.startsAt = paidAt.toISOString();
         subscription.endsAt = endsAt.toISOString();
+        subscription.quotaOverride = null;
         subscription.calcQuotaMonthly = plan.calcQuotaMonthly;
         subscription.features = { ...plan.features };
       }
     }
     return HttpResponse.json<SubscriptionOrderResult>(ok(toMockSubscriptionOrder(order)));
+  }),
+
+  http.get('*/api/v1/tenants', ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const paging = parseAdminPage(url);
+    if (paging instanceof Response) return paging;
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const status = (url.searchParams.get('status') ?? 'ALL').trim().toUpperCase();
+    if (status !== 'ALL' && status !== 'ACTIVE' && status !== 'SUSPENDED') {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'status', message: 'status 仅支持 ALL、ACTIVE 或 SUSPENDED' },
+      ]);
+    }
+    const planCode = (url.searchParams.get('planCode') ?? '').trim().toLowerCase();
+    const filtered = mockAdminTenants
+      .map(toAdminTenant)
+      .filter((tenant) => {
+        if (q && !`${tenant.code} ${tenant.name}`.toLowerCase().includes(q)) return false;
+        if (status !== 'ALL' && tenant.status !== status) return false;
+        if (planCode && tenant.planCode !== planCode) return false;
+        return true;
+      })
+      .sort((a, b) => Number(b.id.replace('tn_', '')) - Number(a.id.replace('tn_', '')));
+    const start = (paging.page - 1) * paging.size;
+    return HttpResponse.json(
+      ok({
+        items: filtered.slice(start, start + paging.size),
+        page: paging.page,
+        size: paging.size,
+        total: filtered.length,
+      }),
+    );
+  }),
+
+  http.post('*/api/v1/tenants', async ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as {
+      code?: string;
+      name?: string;
+      adminEmail?: string;
+      adminDisplayName?: string;
+      planCode?: string;
+    } | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求体不能为空' },
+      ]);
+    }
+    const code = (body.code ?? '').trim().toLowerCase();
+    const name = (body.name ?? '').trim();
+    const adminEmail = (body.adminEmail ?? '').trim().toLowerCase();
+    const adminDisplayName = (body.adminDisplayName ?? '').trim();
+    const planCode = (body.planCode ?? '').trim().toLowerCase();
+    const issues: MockValidationIssue[] = [];
+    if (!/^[a-z0-9-]{3,32}$/.test(code)) {
+      issues.push({ field: 'code', message: '租户代码须为 3–32 位小写字母、数字或连字符' });
+    }
+    if (!name || name.length > 128) {
+      issues.push({ field: 'name', message: '租户名称必填且不超过 128 个字符' });
+    }
+    if (!adminEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) {
+      issues.push({ field: 'adminEmail', message: '管理员邮箱格式无效' });
+    }
+    if (!adminDisplayName || adminDisplayName.length > 100) {
+      issues.push({ field: 'adminDisplayName', message: '管理员姓名必填且不超过 100 个字符' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    const plan = mockSubscriptionPlans.find(
+      (item) => item.code === planCode && item.status === 'ACTIVE',
+    );
+    if (!plan) return error(404, 'NOT_FOUND', '套餐不存在或已停用');
+    if (mockAdminTenants.some((item) => item.code === code)) {
+      return error(409, 'CONFLICT', '租户代码已存在', [
+        { field: 'code', message: '租户代码已存在' },
+      ]);
+    }
+    if (
+      mockTeamMembers.some((member) => member.email.toLowerCase() === adminEmail) ||
+      mockPlatformUsers.some((user) => user.email.toLowerCase() === adminEmail)
+    ) {
+      return error(409, 'CONFLICT', '管理员邮箱已被使用', [
+        { field: 'adminEmail', message: '管理员邮箱已被使用' },
+      ]);
+    }
+    mockTenantCounter += 1;
+    const tenant: MockAdminTenantState = {
+      id: `tn_${mockTenantCounter}`,
+      code,
+      name,
+      status: 'ACTIVE',
+      createdAt: new Date().toISOString(),
+    };
+    mockAdminTenants.push(tenant);
+    mockSubscriptions[code] = {
+      tenantCode: code,
+      planCode: plan.code,
+      planName: plan.name,
+      status: 'ACTIVE',
+      startsAt: tenant.createdAt,
+      endsAt: null,
+      calcQuotaMonthly: plan.calcQuotaMonthly,
+      calcUsed: 0,
+      quotaOverride: null,
+      features: { ...plan.features },
+    };
+    mockTeamMemberCounter += 1;
+    mockTeamMembers.push({
+      id: `tm_${mockTeamMemberCounter}`,
+      tenantCode: code,
+      userId: `usr_${100 + mockTeamMemberCounter}`,
+      email: adminEmail,
+      displayName: adminDisplayName,
+      roleCode: 'TENANT_ADMIN',
+      roleName: '租户管理员',
+      status: 'ACTIVE',
+      joinedAt: tenant.createdAt,
+    });
+    return HttpResponse.json(
+      ok({ tenant: toAdminTenant(tenant), initialPassword: generateInitialPassword() }),
+    );
+  }),
+
+  http.get('*/api/v1/tenants/:id', ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const tenant = mockAdminTenants.find((item) => item.id === String(params.id ?? ''));
+    if (!tenant) return error(404, 'NOT_FOUND', '租户不存在');
+    return HttpResponse.json(ok(toAdminTenant(tenant)));
+  }),
+
+  http.patch('*/api/v1/tenants/:id', async ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const tenant = mockAdminTenants.find((item) => item.id === String(params.id ?? ''));
+    if (!tenant) return error(404, 'NOT_FOUND', '租户不存在');
+    const body = (await request.json().catch(() => null)) as {
+      name?: string;
+      status?: string;
+    } | null;
+    if (!body || (body.name === undefined && body.status === undefined)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '至少提供 name 或 status 之一' },
+      ]);
+    }
+    if (body.name !== undefined) {
+      const name = body.name.trim();
+      if (!name || name.length > 128) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'name', message: '租户名称必填且不超过 128 个字符' },
+        ]);
+      }
+      tenant.name = name;
+    }
+    if (body.status !== undefined) {
+      const status = body.status.trim().toUpperCase();
+      if (status !== 'ACTIVE' && status !== 'SUSPENDED') {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'status', message: 'status 仅支持 ACTIVE 或 SUSPENDED' },
+        ]);
+      }
+      tenant.status = status;
+    }
+    return HttpResponse.json(ok(toAdminTenant(tenant)));
+  }),
+
+  http.put('*/api/v1/tenants/:id/subscription', async ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const tenant = mockAdminTenants.find((item) => item.id === String(params.id ?? ''));
+    if (!tenant) return error(404, 'NOT_FOUND', '租户不存在');
+    const body = (await request.json().catch(() => null)) as {
+      planCode?: string;
+      quotaOverride?: number | null;
+      endsAt?: string | null;
+    } | null;
+    if (!body || !body.planCode?.trim()) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'planCode', message: 'planCode 为必填' },
+      ]);
+    }
+    const plan = mockSubscriptionPlans.find(
+      (item) => item.code === body.planCode?.trim().toLowerCase() && item.status === 'ACTIVE',
+    );
+    if (!plan) return error(404, 'NOT_FOUND', '套餐不存在或已停用');
+    if (body.quotaOverride !== undefined && body.quotaOverride !== null) {
+      if (!Number.isInteger(body.quotaOverride) || body.quotaOverride < 0) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'quotaOverride', message: 'quotaOverride 不能为负数' },
+        ]);
+      }
+    }
+    const existing = mockSubscriptions[tenant.code];
+    const quotaOverride =
+      body.quotaOverride === undefined || body.quotaOverride === null ? null : body.quotaOverride;
+    const endsAt = body.endsAt === undefined ? (existing?.endsAt ?? null) : body.endsAt;
+    const subscription: MockSubscriptionState = {
+      tenantCode: tenant.code,
+      planCode: plan.code,
+      planName: plan.name,
+      status: 'ACTIVE',
+      startsAt: existing?.startsAt ?? new Date().toISOString(),
+      endsAt,
+      calcQuotaMonthly: quotaOverride ?? plan.calcQuotaMonthly,
+      calcUsed: existing?.calcUsed ?? 0,
+      quotaOverride,
+      features: { ...plan.features },
+    };
+    mockSubscriptions[tenant.code] = subscription;
+    return HttpResponse.json(
+      ok({
+        planCode: subscription.planCode,
+        planName: subscription.planName,
+        status: subscription.status,
+        startsAt: subscription.startsAt,
+        ...(subscription.endsAt ? { endsAt: subscription.endsAt } : {}),
+        calcQuotaMonthly: subscription.calcQuotaMonthly,
+        calcUsed: subscription.calcUsed,
+        remaining: Math.max(0, subscription.calcQuotaMonthly - subscription.calcUsed),
+        features: subscription.features,
+      }),
+    );
+  }),
+
+  http.get('*/api/v1/tenants/:id/members', ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const tenant = mockAdminTenants.find((item) => item.id === String(params.id ?? ''));
+    if (!tenant) return error(404, 'NOT_FOUND', '租户不存在');
+    const items = mockTeamMembers
+      .filter((member) => member.tenantCode === tenant.code)
+      .map(toMockTeamMember);
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.get('*/api/v1/users', ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const paging = parseAdminPage(url);
+    if (paging instanceof Response) return paging;
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const status = (url.searchParams.get('status') ?? 'ALL').trim().toUpperCase();
+    if (status !== 'ALL' && status !== 'ACTIVE' && status !== 'DISABLED') {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'status', message: 'status 仅支持 ALL、ACTIVE 或 DISABLED' },
+      ]);
+    }
+    const filtered = mockPlatformUsers.filter((user) => {
+      if (q && !`${user.email} ${user.displayName}`.toLowerCase().includes(q)) return false;
+      if (status !== 'ALL' && user.status !== status) return false;
+      return true;
+    });
+    const start = (paging.page - 1) * paging.size;
+    return HttpResponse.json(
+      ok({
+        items: filtered.slice(start, start + paging.size),
+        page: paging.page,
+        size: paging.size,
+        total: filtered.length,
+      }),
+    );
+  }),
+
+  http.post('*/api/v1/users', async ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as {
+      email?: string;
+      displayName?: string;
+    } | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求体不能为空' },
+      ]);
+    }
+    const email = (body.email ?? '').trim().toLowerCase();
+    const displayName = (body.displayName ?? '').trim();
+    const issues: MockValidationIssue[] = [];
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      issues.push({ field: 'email', message: '邮箱格式无效' });
+    }
+    if (!displayName || displayName.length > 100) {
+      issues.push({ field: 'displayName', message: '姓名必填且不超过 100 个字符' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (
+      mockPlatformUsers.some((user) => user.email.toLowerCase() === email) ||
+      mockTeamMembers.some((member) => member.email.toLowerCase() === email)
+    ) {
+      return error(409, 'CONFLICT', '该邮箱已被使用', [
+        { field: 'email', message: '该邮箱已被使用' },
+      ]);
+    }
+    mockPlatformUserCounter += 1;
+    const user: PlatformUser = {
+      id: `usr_${mockPlatformUserCounter}`,
+      email,
+      displayName,
+      roles: ['PLATFORM_ADMIN'],
+      status: 'ACTIVE',
+      createdAt: new Date().toISOString(),
+    };
+    mockPlatformUsers.push(user);
+    return HttpResponse.json(ok({ user, initialPassword: generateInitialPassword() }));
+  }),
+
+  http.patch('*/api/v1/users/:id', async ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const user = mockPlatformUsers.find((item) => item.id === String(params.id ?? ''));
+    if (!user) return error(404, 'NOT_FOUND', '平台用户不存在');
+    const body = (await request.json().catch(() => null)) as {
+      displayName?: string;
+      status?: string;
+    } | null;
+    if (!body || (body.displayName === undefined && body.status === undefined)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '至少提供 displayName 或 status 之一' },
+      ]);
+    }
+    if (body.displayName !== undefined) {
+      const displayName = body.displayName.trim();
+      if (!displayName || displayName.length > 100) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'displayName', message: '姓名必填且不超过 100 个字符' },
+        ]);
+      }
+      user.displayName = displayName;
+    }
+    if (body.status !== undefined) {
+      const status = body.status.trim().toUpperCase();
+      if (status !== 'ACTIVE' && status !== 'DISABLED') {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'status', message: 'status 仅支持 ACTIVE 或 DISABLED' },
+        ]);
+      }
+      if (user.id === auth.userId && status === 'DISABLED') {
+        return error(409, 'CONFLICT', '不能禁用当前登录账号');
+      }
+      user.status = status;
+    }
+    return HttpResponse.json(ok(user));
+  }),
+
+  http.post('*/api/v1/subscription-plans', async ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as {
+      code?: string;
+      name?: string;
+      description?: string;
+      priceCents?: number;
+      calcQuotaMonthly?: number;
+      features?: Record<string, boolean>;
+      status?: string;
+    } | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求体不能为空' },
+      ]);
+    }
+    const code = (body.code ?? '').trim().toLowerCase();
+    const name = (body.name ?? '').trim();
+    const description = (body.description ?? '').trim();
+    const issues: MockValidationIssue[] = [];
+    if (!/^[a-z0-9-]{1,32}$/.test(code)) {
+      issues.push({ field: 'code', message: '套餐代码须为 1–32 位小写字母、数字或连字符' });
+    }
+    if (!name || name.length > 128) {
+      issues.push({ field: 'name', message: '套餐名称必填且不超过 128 个字符' });
+    }
+    if (description.length > 500) {
+      issues.push({ field: 'description', message: 'description 不得超过 500 个字符' });
+    }
+    if (!Number.isInteger(body.priceCents) || (body.priceCents ?? -1) < 0) {
+      issues.push({ field: 'priceCents', message: 'priceCents 不能为负数' });
+    }
+    if (!Number.isInteger(body.calcQuotaMonthly) || (body.calcQuotaMonthly ?? 0) < 1) {
+      issues.push({ field: 'calcQuotaMonthly', message: 'calcQuotaMonthly 必须大于等于 1' });
+    }
+    const status = (body.status ?? '').trim().toUpperCase();
+    if (status !== 'ACTIVE' && status !== 'INACTIVE') {
+      issues.push({ field: 'status', message: 'status 仅支持 ACTIVE 或 INACTIVE' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (mockSubscriptionPlans.some((plan) => plan.code === code)) {
+      return error(409, 'CONFLICT', '套餐代码已存在', [
+        { field: 'code', message: '套餐代码已存在' },
+      ]);
+    }
+    mockSubscriptionPlanCounter += 1;
+    const plan: SubscriptionPlan = {
+      id: `pl_${mockSubscriptionPlanCounter}`,
+      code,
+      name,
+      ...(description ? { description } : {}),
+      priceCents: body.priceCents ?? 0,
+      calcQuotaMonthly: body.calcQuotaMonthly ?? 1,
+      features: { ...(body.features ?? {}) },
+      status: status as SubscriptionPlan['status'],
+    };
+    mockSubscriptionPlans.push(plan);
+    return HttpResponse.json<SubscriptionPlanResult>(ok(toMockSubscriptionPlan(plan)));
+  }),
+
+  http.patch('*/api/v1/subscription-plans/:id', async ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const plan = mockSubscriptionPlans.find((item) => item.id === String(params.id ?? ''));
+    if (!plan) return error(404, 'NOT_FOUND', '套餐不存在');
+    const body = (await request.json().catch(() => null)) as {
+      name?: string;
+      description?: string;
+      priceCents?: number;
+      calcQuotaMonthly?: number;
+      features?: Record<string, boolean>;
+      status?: string;
+    } | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求体不能为空' },
+      ]);
+    }
+    const issues: MockValidationIssue[] = [];
+    if (body.name !== undefined && (!body.name.trim() || body.name.trim().length > 128)) {
+      issues.push({ field: 'name', message: '套餐名称必填且不超过 128 个字符' });
+    }
+    if (body.description !== undefined && body.description.trim().length > 500) {
+      issues.push({ field: 'description', message: 'description 不得超过 500 个字符' });
+    }
+    if (
+      body.priceCents !== undefined &&
+      (!Number.isInteger(body.priceCents) || body.priceCents < 0)
+    ) {
+      issues.push({ field: 'priceCents', message: 'priceCents 不能为负数' });
+    }
+    if (
+      body.calcQuotaMonthly !== undefined &&
+      (!Number.isInteger(body.calcQuotaMonthly) || body.calcQuotaMonthly < 1)
+    ) {
+      issues.push({ field: 'calcQuotaMonthly', message: 'calcQuotaMonthly 必须大于等于 1' });
+    }
+    if (
+      body.status !== undefined &&
+      body.status.trim().toUpperCase() !== 'ACTIVE' &&
+      body.status.trim().toUpperCase() !== 'INACTIVE'
+    ) {
+      issues.push({ field: 'status', message: 'status 仅支持 ACTIVE 或 INACTIVE' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (body.name !== undefined) plan.name = body.name.trim();
+    if (body.description !== undefined) {
+      const description = body.description.trim();
+      if (description) {
+        plan.description = description;
+      } else {
+        delete plan.description;
+      }
+    }
+    if (body.priceCents !== undefined) plan.priceCents = body.priceCents;
+    if (body.calcQuotaMonthly !== undefined) plan.calcQuotaMonthly = body.calcQuotaMonthly;
+    if (body.features !== undefined) plan.features = { ...body.features };
+    if (body.status !== undefined) {
+      plan.status = body.status.trim().toUpperCase() as SubscriptionPlan['status'];
+    }
+    for (const subscription of Object.values(mockSubscriptions)) {
+      if (subscription.planCode !== plan.code) continue;
+      subscription.planName = plan.name;
+      subscription.calcQuotaMonthly = subscription.quotaOverride ?? plan.calcQuotaMonthly;
+      subscription.features = { ...plan.features };
+    }
+    return HttpResponse.json<SubscriptionPlanResult>(ok(toMockSubscriptionPlan(plan)));
+  }),
+
+  http.get('*/api/v1/subscriptions', ({ request }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const paging = parseAdminPage(url);
+    if (paging instanceof Response) return paging;
+    const tenantId = (url.searchParams.get('tenantId') ?? '').trim();
+    if (tenantId && !/^tn_[0-9]+$/.test(tenantId)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'tenantId', message: '租户标识格式无效' },
+      ]);
+    }
+    const status = (url.searchParams.get('status') ?? '').trim().toUpperCase();
+    if (status && status !== 'ACTIVE' && status !== 'EXPIRED') {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'status', message: 'status 仅支持 ACTIVE 或 EXPIRED' },
+      ]);
+    }
+    const filtered = mockAdminTenants
+      .filter((tenant) => !tenantId || tenant.id === tenantId)
+      .map(toSubscriptionRecord)
+      .filter((record): record is SubscriptionRecord => record !== null)
+      .filter((record) => !status || record.status === status);
+    const start = (paging.page - 1) * paging.size;
+    return HttpResponse.json<SubscriptionRecordPageResult>(
+      ok({
+        items: filtered.slice(start, start + paging.size),
+        page: paging.page,
+        size: paging.size,
+        total: filtered.length,
+      }),
+    );
   }),
 
   http.get('*/api/v1/workspace/summary', ({ request }) => {
@@ -2175,13 +3505,13 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/navdata/cycle', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     return HttpResponse.json(ok(MOCK_NAVDATA_CYCLE));
   }),
 
   http.get('*/api/v1/airports', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     const url = new URL(request.url);
     const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
@@ -2197,7 +3527,7 @@ export const handlers = [
       ]);
     }
     const q = (url.searchParams.get('q') ?? '').trim().toUpperCase();
-    const filtered = MOCK_AIRPORTS.filter((airport) => {
+    const filtered = mockNavdataAirports.filter((airport) => {
       if (!q) return true;
       return [airport.icao, airport.iata ?? '', airport.name, airport.city]
         .map((value) => value.toUpperCase())
@@ -2210,10 +3540,10 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/airports/:icao', ({ request, params }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     const icao = String(params.icao ?? '').toUpperCase();
-    const airport = MOCK_AIRPORTS.find((item) => item.icao === icao);
+    const airport = mockNavdataAirports.find((item) => item.icao === icao);
     if (!airport) {
       return error(404, 'NOT_FOUND', '机场不存在');
     }
@@ -2221,7 +3551,7 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/airways', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     const url = new URL(request.url);
     const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
@@ -2237,7 +3567,7 @@ export const handlers = [
       ]);
     }
     const q = (url.searchParams.get('q') ?? '').trim().toUpperCase();
-    const filtered = MOCK_AIRWAYS.filter(
+    const filtered = mockNavdataAirways.filter(
       (airway) => !q || airway.designator.toUpperCase().includes(q),
     );
     const start = (page - 1) * size;
@@ -2253,7 +3583,7 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/airways/:id', ({ request, params }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     const id = String(params.id ?? '');
     if (!/^aw_[1-9][0-9]*$/.test(id)) {
@@ -2261,13 +3591,13 @@ export const handlers = [
         { field: 'id', message: '航路标识格式无效' },
       ]);
     }
-    const airway = MOCK_AIRWAYS.find((item) => item.id === id);
+    const airway = mockNavdataAirways.find((item) => item.id === id);
     if (!airway) return error(404, 'NOT_FOUND', '航路不存在');
     return HttpResponse.json(ok(airway));
   }),
 
   http.get('*/api/v1/waypoints', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     const url = new URL(request.url);
     const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
@@ -2283,7 +3613,7 @@ export const handlers = [
       ]);
     }
     const q = (url.searchParams.get('q') ?? '').trim().toUpperCase();
-    const filtered = MOCK_WAYPOINTS.filter(
+    const filtered = mockNavdataWaypoints.filter(
       (waypoint) =>
         !q ||
         [waypoint.ident, waypoint.type, waypoint.region ?? '']
@@ -2293,6 +3623,267 @@ export const handlers = [
     const start = (page - 1) * size;
     const items = filtered.slice(start, start + size);
     return HttpResponse.json(ok({ items, page, size, total: filtered.length }));
+  }),
+
+  http.post('*/api/v1/airports', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const body = await readJsonBody<AirportUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    const issues = validateAirportRequest(body, true);
+    if (issues.length > 0) return validationError(issues);
+    const icao = body.icao!.trim().toUpperCase();
+    if (mockNavdataAirports.some((item) => item.icao === icao)) {
+      return error(409, 'CONFLICT', `机场 ${icao} 已存在`);
+    }
+    return HttpResponse.json(ok(applyAirportPayload(body, icao)), { status: 201 });
+  }),
+
+  http.put('*/api/v1/airports/:icao', async ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const icao = String(params.icao ?? '').toUpperCase();
+    if (!/^[A-Z]{4}$/.test(icao)) {
+      return error(400, 'VALIDATION_ERROR', 'ICAO 代码必须为 4 位大写字母');
+    }
+    const body = await readJsonBody<AirportUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    if (!mockNavdataAirports.some((item) => item.icao === icao)) {
+      return error(404, 'NOT_FOUND', '机场不存在');
+    }
+    if (body.icao !== undefined && body.icao !== icao) {
+      return error(400, 'VALIDATION_ERROR', '请求体 ICAO 代码与路径不一致');
+    }
+    const issues = validateAirportRequest(body, false);
+    if (issues.length > 0) return validationError(issues);
+    return HttpResponse.json(ok(applyAirportPayload(body, icao)));
+  }),
+
+  http.get('*/api/v1/airac/cycles', ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    const items = [...mockNavdataCycles].sort((a, b) =>
+      b.effectiveFrom.localeCompare(a.effectiveFrom),
+    );
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.post('*/api/v1/airac/imports', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return error(400, 'VALIDATION_ERROR', '请求必须为 multipart/form-data');
+    }
+    const airacCode = String(form.get('airacCode') ?? '').trim();
+    const effectiveFrom = String(form.get('effectiveFrom') ?? '').trim();
+    const effectiveTo = String(form.get('effectiveTo') ?? '').trim();
+    if (!/^[0-9]{4}$/.test(airacCode)) {
+      return error(400, 'VALIDATION_ERROR', 'AIRAC 代码必须为 4 位数字');
+    }
+    const fromTime = Date.parse(effectiveFrom);
+    const toTime = Date.parse(effectiveTo);
+    if (Number.isNaN(fromTime) || Number.isNaN(toTime) || fromTime >= toTime) {
+      return error(400, 'VALIDATION_ERROR', '生效时间无效或开始时间不早于结束时间');
+    }
+    const existing = mockNavdataCycles.find((cycle) => cycle.airacCode === airacCode);
+    if (existing && existing.status !== 'DRAFT') {
+      return error(409, 'CONFLICT', `AIRAC 周期 ${airacCode} 已发布，不能重复导入`);
+    }
+    const file = form.get('file');
+    if (!file || typeof file === 'string') {
+      return error(400, 'VALIDATION_ERROR', '缺少上传文件');
+    }
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      return error(400, 'VALIDATION_ERROR', 'P0 仅支持 JSON 文件');
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      return error(400, 'VALIDATION_ERROR', '上传文件过大');
+    }
+    const text = await file.text();
+    const parsedContent = parseAiracJson(text);
+    const createdAt = new Date().toISOString();
+    const jobId = `imp_${mockAiracJobCounter++}`;
+    if (!parsedContent.payload) {
+      const job: AiracImportJob = {
+        id: jobId,
+        airacCode,
+        effectiveFrom: new Date(fromTime).toISOString(),
+        effectiveTo: new Date(toTime).toISOString(),
+        status: 'FAILED',
+        processed: parsedContent.processed,
+        failed: parsedContent.failed,
+        errors: parsedContent.errors,
+        createdAt,
+      };
+      mockAiracJobs.set(job.id, job);
+      return HttpResponse.json(ok(job));
+    }
+    const payload = parsedContent.payload;
+    const counts = {
+      airports: payload.airports.length,
+      airways: payload.airways.length,
+      waypoints: payload.waypoints.length,
+    };
+    if (existing) {
+      existing.effectiveFrom = new Date(fromTime).toISOString();
+      existing.effectiveTo = new Date(toTime).toISOString();
+      existing.airports = counts.airports;
+      existing.airways = counts.airways;
+      existing.waypoints = counts.waypoints;
+    } else {
+      mockNavdataCycles.push({
+        id: `cy_${mockNavdataCycleCounter++}`,
+        airacCode,
+        effectiveFrom: new Date(fromTime).toISOString(),
+        effectiveTo: new Date(toTime).toISOString(),
+        status: 'DRAFT',
+        ...counts,
+      });
+    }
+    mockAiracStaged.set(airacCode, payload);
+    const job: AiracImportJob = {
+      id: jobId,
+      airacCode,
+      effectiveFrom: new Date(fromTime).toISOString(),
+      effectiveTo: new Date(toTime).toISOString(),
+      status: 'COMPLETED',
+      processed: parsedContent.processed,
+      failed: 0,
+      errors: [],
+      createdAt,
+    };
+    mockAiracJobs.set(job.id, job);
+    return HttpResponse.json(ok(job));
+  }),
+
+  http.get('*/api/v1/airac/imports/:id', ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    if (!/^imp_[1-9][0-9]*$/.test(id)) {
+      return error(400, 'VALIDATION_ERROR', '导入任务标识格式无效');
+    }
+    const job = mockAiracJobs.get(id);
+    if (!job) return error(404, 'NOT_FOUND', '导入任务不存在');
+    return HttpResponse.json(ok(job));
+  }),
+
+  http.post('*/api/v1/airac/cycles/:id/publish', ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    if (!/^cy_[1-9][0-9]*$/.test(id)) {
+      return error(400, 'VALIDATION_ERROR', 'AIRAC 周期标识格式无效');
+    }
+    const cycle = mockNavdataCycles.find((item) => item.id === id);
+    if (!cycle) return error(404, 'NOT_FOUND', 'AIRAC 周期不存在');
+    if (cycle.status !== 'DRAFT') {
+      return error(409, 'CONFLICT', '仅 DRAFT 状态的周期可以发布');
+    }
+    const staged = mockAiracStaged.get(cycle.airacCode);
+    if (!staged) {
+      return error(409, 'CONFLICT', '该周期没有待发布的暂存数据');
+    }
+    staged.airports.forEach((airport) =>
+      applyAirportPayload(airport, airport.icao!.trim().toUpperCase()),
+    );
+    staged.waypoints.forEach((waypoint) =>
+      applyWaypointPayload(waypoint, waypoint.ident!.trim().toUpperCase()),
+    );
+    staged.airways.forEach((airway) => {
+      const designator = airway.designator.trim().toUpperCase();
+      const existingAirway = mockNavdataAirways.find(
+        (item) => item.designator.toUpperCase() === designator,
+      );
+      applyAirwayPayload(airway, existingAirway?.id ?? `aw_${mockNavdataAirwayCounter++}`);
+    });
+    mockNavdataCycles.forEach((item) => {
+      if (item !== cycle && item.status === 'ACTIVE') item.status = 'EXPIRED';
+    });
+    cycle.status = 'ACTIVE';
+    cycle.publishedAt = new Date().toISOString();
+    cycle.airports = mockNavdataAirports.length;
+    cycle.airways = mockNavdataAirways.length;
+    cycle.waypoints = mockNavdataWaypoints.length;
+    mockAiracStaged.delete(cycle.airacCode);
+    return HttpResponse.json(ok(cycle));
+  }),
+
+  http.post('*/api/v1/waypoints', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const body = await readJsonBody<WaypointUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    const issues = validateWaypointRequest(body, true);
+    if (issues.length > 0) return validationError(issues);
+    const ident = body.ident!.trim().toUpperCase();
+    if (mockNavdataWaypoints.some((item) => item.ident === ident)) {
+      return error(409, 'CONFLICT', `航路点 ${ident} 已存在`);
+    }
+    return HttpResponse.json(ok(applyWaypointPayload(body, ident)), { status: 201 });
+  }),
+
+  http.put('*/api/v1/waypoints/:ident', async ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const ident = String(params.ident ?? '').toUpperCase();
+    if (!/^[A-Z0-9]{1,5}$/.test(ident)) {
+      return error(400, 'VALIDATION_ERROR', '航路点标识必须为 1–5 位大写字母或数字');
+    }
+    const body = await readJsonBody<WaypointUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    if (!mockNavdataWaypoints.some((item) => item.ident === ident)) {
+      return error(404, 'NOT_FOUND', '航路点不存在');
+    }
+    if (body.ident !== undefined && body.ident !== ident) {
+      return error(400, 'VALIDATION_ERROR', '请求体标识与路径不一致');
+    }
+    const issues = validateWaypointRequest(body, false);
+    if (issues.length > 0) return validationError(issues);
+    return HttpResponse.json(ok(applyWaypointPayload(body, ident)));
+  }),
+
+  http.post('*/api/v1/airways', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const body = await readJsonBody<AirwayUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    const issues = validateAirwayRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    const designator = body.designator.trim().toUpperCase();
+    if (mockNavdataAirways.some((item) => item.designator.toUpperCase() === designator)) {
+      return error(409, 'CONFLICT', `航路 ${designator} 已存在`);
+    }
+    const id = `aw_${mockNavdataAirwayCounter++}`;
+    return HttpResponse.json(ok(applyAirwayPayload(body, id)), { status: 201 });
+  }),
+
+  http.put('*/api/v1/airways/:id', async ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    if (!/^aw_[1-9][0-9]*$/.test(id)) {
+      return error(400, 'VALIDATION_ERROR', '航路标识格式无效');
+    }
+    const body = await readJsonBody<AirwayUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    if (!mockNavdataAirways.some((item) => item.id === id)) {
+      return error(404, 'NOT_FOUND', '航路不存在');
+    }
+    const issues = validateAirwayRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    const designator = body.designator.trim().toUpperCase();
+    if (
+      mockNavdataAirways.some(
+        (item) => item.id !== id && item.designator.toUpperCase() === designator,
+      )
+    ) {
+      return error(409, 'CONFLICT', `航路 ${designator} 已存在`);
+    }
+    return HttpResponse.json(ok(applyAirwayPayload(body, id)));
   }),
 
   http.get('*/api/v1/aircraft-types', ({ request }) => {
@@ -2716,9 +4307,7 @@ export const handlers = [
     if (!isActor(auth)) return auth;
     const plan = findPlan(auth.tenantCode, String(params.id ?? ''));
     if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
-    const items = [...plan.versions]
-      .sort((a, b) => b.version - a.version)
-      .map(toVersionSummary);
+    const items = [...plan.versions].sort((a, b) => b.version - a.version).map(toVersionSummary);
     return HttpResponse.json(ok({ items }));
   }),
 
@@ -2796,9 +4385,10 @@ export const handlers = [
   http.post('*/api/v1/flight-plans/compare', async ({ request }) => {
     const auth = authenticate(request, 'flightplan:read');
     if (!isActor(auth)) return auth;
-    const body = (await request.json().catch(() => null)) as
-      | { left?: { planId?: string; version?: number | null }; right?: { planId?: string; version?: number | null } }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      left?: { planId?: string; version?: number | null };
+      right?: { planId?: string; version?: number | null };
+    } | null;
     if (!body?.left?.planId || !body?.right?.planId) {
       return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
         { field: 'left', message: 'left 与 right 均需提供 planId' },
@@ -2907,9 +4497,16 @@ export const handlers = [
         });
       }
     }
-    const leftAlts = new Map(leftResolved.snapshot.result.alternates.map((item) => [item.icao, item]));
-    const rightAlts = new Map(rightResolved.snapshot.result.alternates.map((item) => [item.icao, item]));
-    const altIcaos = [...leftAlts.keys(), ...[...rightAlts.keys()].filter((icao) => !leftAlts.has(icao))];
+    const leftAlts = new Map(
+      leftResolved.snapshot.result.alternates.map((item) => [item.icao, item]),
+    );
+    const rightAlts = new Map(
+      rightResolved.snapshot.result.alternates.map((item) => [item.icao, item]),
+    );
+    const altIcaos = [
+      ...leftAlts.keys(),
+      ...[...rightAlts.keys()].filter((icao) => !leftAlts.has(icao)),
+    ];
     const altFields: Array<keyof (typeof leftResolved.snapshot.result.alternates)[number]> = [
       'rank',
       'name',
@@ -3050,9 +4647,11 @@ export const handlers = [
   http.post('*/api/v1/api-keys', async ({ request }) => {
     const auth = authenticate(request, 'developer:manage');
     if (!isActor(auth)) return auth;
-    const body = (await request.json().catch(() => null)) as
-      | { name?: string; scopes?: ApiKeyScope[]; expiresAt?: string | null }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      name?: string;
+      scopes?: ApiKeyScope[];
+      expiresAt?: string | null;
+    } | null;
     const issues: MockValidationIssue[] = [];
     const name = (body?.name ?? '').trim();
     if (!name || name.length > 50) {
@@ -3115,9 +4714,10 @@ export const handlers = [
   http.post('*/api/v1/webhooks', async ({ request }) => {
     const auth = authenticate(request, 'developer:manage');
     if (!isActor(auth)) return auth;
-    const body = (await request.json().catch(() => null)) as
-      | { url?: string; events?: WebhookEvent[] }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      url?: string;
+      events?: WebhookEvent[];
+    } | null;
     const issues: MockValidationIssue[] = [];
     const url = (body?.url ?? '').trim();
     if (!url || url.length > 500 || !isAllowedWebhookUrl(url)) {
@@ -3153,10 +4753,15 @@ export const handlers = [
       (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
     );
     if (!webhook) return error(404, 'NOT_FOUND', 'Webhook 不存在');
-    const body = (await request.json().catch(() => null)) as
-      | { url?: string; events?: WebhookEvent[]; status?: 'ACTIVE' | 'DISABLED' }
-      | null;
-    if (!body || (body.url === undefined && body.events === undefined && body.status === undefined)) {
+    const body = (await request.json().catch(() => null)) as {
+      url?: string;
+      events?: WebhookEvent[];
+      status?: 'ACTIVE' | 'DISABLED';
+    } | null;
+    if (
+      !body ||
+      (body.url === undefined && body.events === undefined && body.status === undefined)
+    ) {
       return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
         { field: 'request', message: '至少提供 url、events 或 status 之一' },
       ]);
@@ -3214,5 +4819,167 @@ export const handlers = [
     if (index < 0) return error(404, 'NOT_FOUND', 'Webhook 不存在');
     mockWebhooks.splice(index, 1);
     return HttpResponse.json(ok({ message: 'Webhook 已删除' }));
+  }),
+
+  http.get('*/api/v1/admin/dashboard/summary', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    const now = new Date();
+    const calc = mockCalcStats(new Date(now.getTime() - 86_400_000), now);
+    const usage = mockMonitorUsage(calc);
+    const kpis: DashboardKpis = {
+      tenantsTotal: usage.tenantsTotal,
+      tenantsActive: usage.tenantsActive,
+      usersActive: usage.usersActive,
+      calcUsedThisMonth: usage.calcUsedThisMonth,
+      calcQuotaThisMonth: usage.calcQuotaThisMonth,
+      calcSucceeded24h: usage.calcSucceeded24h,
+      calcFailed24h: usage.calcFailed24h,
+      calcFailureRate24h: usage.calcFailureRate24h,
+      calcP95DurationMs24h: usage.calcP95DurationMs24h,
+    };
+    const data: DashboardSummary = {
+      generatedAt: now.toISOString(),
+      kpis,
+      services: mockMonitorServices(),
+      recentJobs: mockSyncJobs(now).slice(0, 5),
+      recentAudit: [...mockAuditLogs]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 5),
+      activeCycle: mockMonitorCycle(),
+      degradedSections: [],
+    };
+    return HttpResponse.json(ok(data));
+  }),
+
+  http.get('*/api/v1/monitor/overview', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    const now = new Date();
+    const calc24h = mockCalcStats(new Date(now.getTime() - 86_400_000), now);
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const calcThisMonth = mockCalcStats(monthStart, now);
+    const usage = mockMonitorUsage(calc24h);
+    const data: MonitorOverview = {
+      generatedAt: now.toISOString(),
+      calc24h,
+      calcThisMonth,
+      usage: {
+        calcUsedThisMonth: usage.calcUsedThisMonth,
+        calcQuotaThisMonth: usage.calcQuotaThisMonth,
+        utilizationPct: usage.utilizationPct,
+        tenantsActive: usage.tenantsActive,
+        usersActive: usage.usersActive,
+      },
+      services: mockMonitorServices(),
+      activeCycle: mockMonitorCycle(),
+      degradedSections: [],
+    };
+    return HttpResponse.json(ok(data));
+  }),
+
+  http.get('*/api/v1/monitor/services', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json(
+      ok({ generatedAt: new Date().toISOString(), items: mockMonitorServices() }),
+    );
+  }),
+
+  http.get('*/api/v1/monitor/jobs', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit == null ? 20 : Number.parseInt(rawLimit, 10);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      return validationError([{ field: 'limit', message: 'limit 必须在 1..50 之间' }]);
+    }
+    const now = new Date();
+    const data: MonitorJobList = {
+      generatedAt: now.toISOString(),
+      items: mockSyncJobs(now).slice(0, limit),
+      degraded: false,
+    };
+    return HttpResponse.json(ok(data));
+  }),
+
+  http.get('*/api/v1/monitor/calc-tasks', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    const range = parseMonitorRange(new URL(request.url), 1);
+    if (range instanceof Response) return range;
+    const calc = mockCalcStats(range.from, range.to);
+    const data: MonitorCalcTasks = {
+      from: calc.from,
+      to: calc.to,
+      queued: 0,
+      running: 0,
+      succeeded: calc.succeeded,
+      failed: calc.failed,
+      failureRate: calc.failureRate,
+      p95DurationMs: calc.p95DurationMs,
+      failures: mockCalcFailures(new Date()),
+      degraded: false,
+    };
+    return HttpResponse.json(ok(data));
+  }),
+
+  http.get('*/api/v1/monitor/api-usage', ({ request }) => {
+    const auth = authenticateMonitor(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const range = parseMonitorRange(url, 7);
+    if (range instanceof Response) return range;
+    const groupByRaw = (url.searchParams.get('groupBy') ?? 'TENANT').trim().toUpperCase();
+    if (groupByRaw !== 'TENANT' && groupByRaw !== 'DAY') {
+      return validationError([{ field: 'groupBy', message: 'groupBy 必须为 TENANT 或 DAY' }]);
+    }
+    const groupBy = groupByRaw as MonitorApiUsage['groupBy'];
+    const fromMs = range.from.getTime();
+    const toMs = range.to.getTime();
+    const rows = mockAuditLogs.filter((entry) => {
+      const created = new Date(entry.createdAt).getTime();
+      return created >= fromMs && created <= toMs;
+    });
+    const items: ApiUsageRow[] = [];
+    if (groupBy === 'TENANT') {
+      const grouped = new Map<string, ApiUsageRow>();
+      for (const entry of rows) {
+        const key = entry.tenantId ?? 'system';
+        const existing = grouped.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          grouped.set(key, {
+            key,
+            label: entry.tenantName ?? '平台',
+            ...(entry.tenantId ? { tenantId: entry.tenantId } : {}),
+            count: 1,
+          });
+        }
+      }
+      items.push(...[...grouped.values()].sort((a, b) => b.count - a.count));
+    } else {
+      const grouped = new Map<string, ApiUsageRow>();
+      for (const entry of rows) {
+        const date = entry.createdAt.slice(0, 10);
+        const existing = grouped.get(date);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          grouped.set(date, { key: date, label: date, date, count: 1 });
+        }
+      }
+      items.push(...[...grouped.values()].sort((a, b) => a.key.localeCompare(b.key)));
+    }
+    const data: MonitorApiUsage = {
+      from: range.from.toISOString(),
+      to: range.to.toISOString(),
+      groupBy,
+      total: rows.length,
+      items,
+    };
+    return HttpResponse.json(ok(data));
   }),
 ];
