@@ -250,6 +250,106 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [aircraft-types]
+      operationId: createAircraftType
+      summary: 新建机型模板
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AircraftTypeUpsertRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AircraftTypeResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 机型代码冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/aircraft-types/{id}:
+    put:
+      tags: [aircraft-types]
+      operationId: updateAircraftType
+      summary: 更新机型模板
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,16}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AircraftTypeUpsertRequest'
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AircraftTypeResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 机型模板不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 机型代码冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/fuel-policies:
     get:
       tags: [fuel-policies]
@@ -266,6 +366,94 @@ paths:
                 $ref: '#/components/schemas/FuelPolicyListResult'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [fuel-policies]
+      operationId: createFuelPolicy
+      summary: 新建燃油政策模板
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FuelPolicyUpsertRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FuelPolicyResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/fuel-policies/{id}:
+    put:
+      tags: [fuel-policies]
+      operationId: updateFuelPolicy
+      summary: 更新燃油政策模板
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,32}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FuelPolicyUpsertRequest'
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FuelPolicyResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 燃油政策模板不存在
           content:
             application/json:
               schema:
@@ -1045,6 +1233,79 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AircraftType'
+    AircraftTypeUpsertRequest:
+      type: object
+      required:
+        [icaoCode, name, category, tasKt, fuelFlowKgH, mtowKg, mlwKg, mzfwKg, dowKg, maxFuelKg, runwayLenM]
+      properties:
+        icaoCode:
+          type: string
+          pattern: '^[A-Z0-9]{2,8}$'
+          example: A320
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: Airbus A320-200
+        category:
+          type: string
+          minLength: 1
+          maxLength: 32
+          example: NARROW_BODY
+        tasKt:
+          type: number
+          minimum: 1
+          maximum: 2000
+          example: 450
+        fuelFlowKgH:
+          type: number
+          minimum: 1
+          maximum: 100000
+          example: 2400
+        mtowKg:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 78000
+        mlwKg:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 66000
+        mzfwKg:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 62500
+        dowKg:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 42100
+        maxFuelKg:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 24210
+        runwayLenM:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          example: 1800
+    AircraftTypeResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/AircraftType'
+        traceId:
+          type: string
     FuelPolicy:
       type: object
       required: [id, name, contingencyPct, finalReserveMin, holdingFlowKgH, taxiKg, taxiMin, tankeringEnabled]
@@ -1081,6 +1342,57 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FuelPolicy'
+    FuelPolicyUpsertRequest:
+      type: object
+      required: [name, contingencyPct, finalReserveMin, holdingFlowKgH, taxiKg, tankeringEnabled]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 标准喷气机
+        contingencyPct:
+          type: number
+          minimum: 0
+          maximum: 100
+          example: 5
+        finalReserveMin:
+          type: integer
+          minimum: 15
+          maximum: 120
+          example: 45
+        holdingFlowKgH:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          example: 2400
+        taxiKg:
+          type: number
+          minimum: 0
+          example: 220
+        taxiMin:
+          type: integer
+          minimum: 0
+          maximum: 240
+          default: 15
+          example: 15
+        tankeringEnabled:
+          type: boolean
+          example: false
+    FuelPolicyResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/FuelPolicy'
+        traceId:
+          type: string
     NavdataCycle:
       type: object
       required: [airacCode, effectiveFrom, effectiveTo, status]

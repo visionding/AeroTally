@@ -69,6 +69,7 @@ import type {
   UpdateFlightPlanRequest,
 } from '../generated/flightplan-model';
 import type {
+  AircraftTypeUpsertRequest,
   AirwayDetail,
   AirwayUpsertRequest,
   AiracCycleSummary,
@@ -77,6 +78,7 @@ import type {
   AirportDetail,
   AirportSummary,
   AirportUpsertRequest,
+  FuelPolicyUpsertRequest,
   Waypoint,
   WaypointUpsertRequest,
 } from '../generated/navdata-model';
@@ -1766,6 +1768,183 @@ function buildMinimalPdf(lines: string[]): Blob {
   }
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   return new Blob([pdf], { type: 'application/pdf' });
+}
+
+let mockFuelPolicyCounter = 1;
+
+function validateAircraftTypeRequest(payload: AircraftTypeUpsertRequest): MockValidationIssue[] {
+  const issues: MockValidationIssue[] = [];
+  if (typeof payload.icaoCode !== 'string' || !/^[A-Z0-9]{2,8}$/.test(payload.icaoCode)) {
+    issues.push({ field: 'icaoCode', message: '机型代码必须为 2–8 位大写字母或数字' });
+  }
+  if (typeof payload.name !== 'string' || !payload.name.trim() || payload.name.length > 128) {
+    issues.push({ field: 'name', message: '机型名称必填且不超过 128 个字符' });
+  }
+  if (
+    typeof payload.category !== 'string' ||
+    !payload.category.trim() ||
+    payload.category.length > 32
+  ) {
+    issues.push({ field: 'category', message: '机型类别必填且不超过 32 个字符' });
+  }
+  if (
+    typeof payload.tasKt !== 'number' ||
+    !Number.isFinite(payload.tasKt) ||
+    payload.tasKt < 1 ||
+    payload.tasKt > 2000
+  ) {
+    issues.push({ field: 'tasKt', message: '巡航真空速必须在 1–2000 kt 之间' });
+  }
+  if (
+    typeof payload.fuelFlowKgH !== 'number' ||
+    !Number.isFinite(payload.fuelFlowKgH) ||
+    payload.fuelFlowKgH < 1 ||
+    payload.fuelFlowKgH > 100000
+  ) {
+    issues.push({ field: 'fuelFlowKgH', message: '燃油流量必须在 1–100000 kg/h 之间' });
+  }
+  const weights: Array<[keyof AircraftTypeUpsertRequest, number]> = [
+    ['mtowKg', 1],
+    ['mlwKg', 1],
+    ['mzfwKg', 1],
+    ['dowKg', 1],
+    ['maxFuelKg', 0],
+  ];
+  weights.forEach(([field, min]) => {
+    const value = payload[field];
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < min ||
+      value > 9_999_999_999
+    ) {
+      issues.push({ field: String(field), message: `${String(field)} 必须为有效整数` });
+    }
+  });
+  if (
+    typeof payload.runwayLenM !== 'number' ||
+    !Number.isInteger(payload.runwayLenM) ||
+    payload.runwayLenM < 0 ||
+    payload.runwayLenM > 10000
+  ) {
+    issues.push({ field: 'runwayLenM', message: '所需跑道长度必须在 0–10000 米之间' });
+  }
+  if (
+    typeof payload.dowKg === 'number' &&
+    typeof payload.mzfwKg === 'number' &&
+    payload.dowKg > payload.mzfwKg
+  ) {
+    issues.push({ field: 'mzfwKg', message: '最大无油重量不能小于使用空重' });
+  }
+  if (
+    typeof payload.mzfwKg === 'number' &&
+    typeof payload.mlwKg === 'number' &&
+    payload.mzfwKg > payload.mlwKg
+  ) {
+    issues.push({ field: 'mlwKg', message: '最大着陆重量不能小于最大无油重量' });
+  }
+  if (
+    typeof payload.mlwKg === 'number' &&
+    typeof payload.mtowKg === 'number' &&
+    payload.mlwKg > payload.mtowKg
+  ) {
+    issues.push({ field: 'mtowKg', message: '最大起飞重量不能小于最大着陆重量' });
+  }
+  return issues;
+}
+
+function applyAircraftTypePayload(payload: AircraftTypeUpsertRequest, id: string) {
+  const detail = {
+    id,
+    icaoCode: payload.icaoCode.trim().toUpperCase(),
+    name: payload.name.trim(),
+    category: payload.category.trim().toUpperCase(),
+    tasKt: payload.tasKt,
+    fuelFlowKgH: payload.fuelFlowKgH,
+    mtowKg: payload.mtowKg,
+    mlwKg: payload.mlwKg,
+    mzfwKg: payload.mzfwKg,
+    dowKg: payload.dowKg,
+    maxFuelKg: payload.maxFuelKg,
+    runwayLenM: payload.runwayLenM,
+  };
+  const index = MOCK_AIRCRAFT_TYPES.findIndex((item) => item.id === id);
+  if (index >= 0) {
+    MOCK_AIRCRAFT_TYPES[index] = detail;
+  } else {
+    MOCK_AIRCRAFT_TYPES.push(detail);
+  }
+  return detail;
+}
+
+function validateFuelPolicyRequest(payload: FuelPolicyUpsertRequest): MockValidationIssue[] {
+  const issues: MockValidationIssue[] = [];
+  if (typeof payload.name !== 'string' || !payload.name.trim() || payload.name.length > 128) {
+    issues.push({ field: 'name', message: '政策名称必填且不超过 128 个字符' });
+  }
+  if (
+    typeof payload.contingencyPct !== 'number' ||
+    !Number.isFinite(payload.contingencyPct) ||
+    payload.contingencyPct < 0 ||
+    payload.contingencyPct > 100
+  ) {
+    issues.push({ field: 'contingencyPct', message: '备用油比例必须在 0–100% 之间' });
+  }
+  if (
+    typeof payload.finalReserveMin !== 'number' ||
+    !Number.isInteger(payload.finalReserveMin) ||
+    payload.finalReserveMin < 15 ||
+    payload.finalReserveMin > 120
+  ) {
+    issues.push({ field: 'finalReserveMin', message: '最终储备时间必须在 15–120 分钟之间' });
+  }
+  if (
+    typeof payload.holdingFlowKgH !== 'number' ||
+    !Number.isFinite(payload.holdingFlowKgH) ||
+    payload.holdingFlowKgH <= 0 ||
+    payload.holdingFlowKgH > 100000
+  ) {
+    issues.push({
+      field: 'holdingFlowKgH',
+      message: '等待燃油流量必须大于 0 且不超过 100000 kg/h',
+    });
+  }
+  if (
+    typeof payload.taxiKg !== 'number' ||
+    !Number.isFinite(payload.taxiKg) ||
+    payload.taxiKg < 0 ||
+    payload.taxiKg > 100000
+  ) {
+    issues.push({ field: 'taxiKg', message: '滑行燃油不能为负数且不超过 100000 kg' });
+  }
+  const taxiMin = payload.taxiMin ?? 15;
+  if (typeof taxiMin !== 'number' || !Number.isInteger(taxiMin) || taxiMin < 0 || taxiMin > 240) {
+    issues.push({ field: 'taxiMin', message: '滑行时间必须在 0–240 分钟之间' });
+  }
+  if (typeof payload.tankeringEnabled !== 'boolean') {
+    issues.push({ field: 'tankeringEnabled', message: 'tankeringEnabled 必须为布尔值' });
+  }
+  return issues;
+}
+
+function applyFuelPolicyPayload(payload: FuelPolicyUpsertRequest, id: string) {
+  const detail = {
+    id,
+    name: payload.name.trim(),
+    contingencyPct: payload.contingencyPct,
+    finalReserveMin: payload.finalReserveMin,
+    holdingFlowKgH: payload.holdingFlowKgH,
+    taxiKg: payload.taxiKg,
+    taxiMin: payload.taxiMin ?? 15,
+    tankeringEnabled: Boolean(payload.tankeringEnabled),
+  };
+  const index = MOCK_FUEL_POLICIES.findIndex((item) => item.id === id);
+  if (index >= 0) {
+    MOCK_FUEL_POLICIES[index] = detail;
+  } else {
+    MOCK_FUEL_POLICIES.push(detail);
+  }
+  return detail;
 }
 
 function authenticateNavdata(
@@ -3887,15 +4066,84 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/aircraft-types', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     return HttpResponse.json(ok({ items: MOCK_AIRCRAFT_TYPES }));
   }),
 
   http.get('*/api/v1/fuel-policies', ({ request }) => {
-    const auth = authenticate(request, 'navdata:read');
+    const auth = authenticateNavdata(request, 'navdata:read');
     if (!isActor(auth)) return auth;
     return HttpResponse.json(ok({ items: MOCK_FUEL_POLICIES }));
+  }),
+
+  http.post('*/api/v1/aircraft-types', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const body = await readJsonBody<AircraftTypeUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    const issues = validateAircraftTypeRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    const icaoCode = body.icaoCode.trim().toUpperCase();
+    if (
+      MOCK_AIRCRAFT_TYPES.some(
+        (item) => item.id.toUpperCase() === icaoCode || item.icaoCode.toUpperCase() === icaoCode,
+      )
+    ) {
+      return error(409, 'CONFLICT', `机型代码 ${icaoCode} 已存在`);
+    }
+    return HttpResponse.json(ok(applyAircraftTypePayload(body, icaoCode)), { status: 201 });
+  }),
+
+  http.put('*/api/v1/aircraft-types/:id', async ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    if (!/^[A-Za-z0-9_-]{1,16}$/.test(id)) {
+      return error(400, 'VALIDATION_ERROR', '机型模板标识格式无效');
+    }
+    const body = await readJsonBody<AircraftTypeUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    if (!MOCK_AIRCRAFT_TYPES.some((item) => item.id === id)) {
+      return error(404, 'NOT_FOUND', '机型模板不存在');
+    }
+    const issues = validateAircraftTypeRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    const icaoCode = body.icaoCode.trim().toUpperCase();
+    if (
+      MOCK_AIRCRAFT_TYPES.some((item) => item.id !== id && item.icaoCode.toUpperCase() === icaoCode)
+    ) {
+      return error(409, 'CONFLICT', `机型代码 ${icaoCode} 已存在`);
+    }
+    return HttpResponse.json(ok(applyAircraftTypePayload(body, id)));
+  }),
+
+  http.post('*/api/v1/fuel-policies', async ({ request }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const body = await readJsonBody<FuelPolicyUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    const issues = validateFuelPolicyRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    const id = `fp_mock${String(mockFuelPolicyCounter++).padStart(6, '0')}`;
+    return HttpResponse.json(ok(applyFuelPolicyPayload(body, id)), { status: 201 });
+  }),
+
+  http.put('*/api/v1/fuel-policies/:id', async ({ request, params }) => {
+    const auth = authenticateNavdata(request, 'navdata:write');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) {
+      return error(400, 'VALIDATION_ERROR', '燃油政策模板标识格式无效');
+    }
+    const body = await readJsonBody<FuelPolicyUpsertRequest>(request);
+    if (body instanceof Response) return body;
+    if (!MOCK_FUEL_POLICIES.some((item) => item.id === id)) {
+      return error(404, 'NOT_FOUND', '燃油政策模板不存在');
+    }
+    const issues = validateFuelPolicyRequest(body);
+    if (issues.length > 0) return validationError(issues);
+    return HttpResponse.json(ok(applyFuelPolicyPayload(body, id)));
   }),
 
   http.get('*/api/v1/fleet/aircraft', ({ request }) => {
