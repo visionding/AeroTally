@@ -1,5 +1,6 @@
 /**
- * NOTAM submodule: NOTAM provider adapters, normalization, cache and briefing queries.
- * Independent from {@code weather}; may be split into a separate service later.
+ * NOTAM anti-corruption submodule. See {@link com.aerotally.aeroinfo.notam.FaaNotamProvider}
+ * for the optional FAA NOTAM adapter and {@link com.aerotally.aeroinfo.notam.MockNotamProvider}
+ * for the offline default.
  */
 package com.aerotally.aeroinfo.notam;
