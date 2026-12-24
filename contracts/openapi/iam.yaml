@@ -14,6 +14,14 @@ tags:
     description: 当前登录用户与权限
   - name: iam-internal
     description: 服务间内部接口（网关拒绝外网访问）
+  - name: team
+    description: 租户团队成员与角色管理
+  - name: roles
+    description: 角色与权限列表
+  - name: subscription
+    description: 租户订阅、配额与用量明细
+  - name: workspace
+    description: SaaS 工作台概览
 paths:
   /api/v1/auth/login:
     post:
@@ -289,6 +297,286 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/roles:
+    get:
+      tags: [roles]
+      operationId: listRoles
+      summary: 角色与权限列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tenant, platform]
+            default: tenant
+      responses:
+        '200':
+          description: 角色列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleListResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/team/members:
+    get:
+      tags: [team]
+      operationId: listTeamMembers
+      summary: 当前租户成员列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamMemberListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [team]
+      operationId: addTeamMember
+      summary: 添加团队成员
+      description: 创建新用户并加入当前租户，响应一次性返回 initialPassword（仅本次返回，不落库明文）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddTeamMemberRequest'
+      responses:
+        '200':
+          description: 已添加成员及初始密码
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddTeamMemberResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 邮箱已被使用（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/team/members/{id}:
+    patch:
+      tags: [team]
+      operationId: updateTeamMember
+      summary: 修改成员角色或启停状态
+      description: |
+        不能禁用或降级自己；租户至少保留一名启用中的 TENANT_ADMIN（否则返回 409 LAST_TENANT_ADMIN）。
+        禁用成员或变更角色会递增 token_version 并吊销该成员的 refresh token。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^tm_[1-9][0-9]*$'
+            example: tm_2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTeamMemberRequest'
+      responses:
+        '200':
+          description: 更新后的成员
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamMemberResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 成员不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 不能操作自己或最后一名租户管理员（CONFLICT / LAST_TENANT_ADMIN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription:
+    get:
+      tags: [subscription]
+      operationId: getSubscription
+      summary: 当前租户订阅、周期与配额
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前订阅
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 租户无有效订阅
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription/usage:
+    get:
+      tags: [subscription]
+      operationId: listSubscriptionUsage
+      summary: 计算用量明细
+      description: 默认本月（UTC）；日期范围含起止日，按发生时间倒序分页。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 用量明细分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionUsageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/workspace/summary:
+    get:
+      tags: [workspace]
+      operationId: getWorkspaceSummary
+      summary: SaaS 工作台概览
+      description: 返回当前租户本月计算用量、计划计数、最近 5 条计划与提示信息。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 工作台概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceSummaryResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -610,5 +898,310 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/QuotaRelease'
+        traceId:
+          type: string
+    Role:
+      type: object
+      required: [code, name, scope, permissions]
+      properties:
+        code:
+          type: string
+          example: TENANT_ADMIN
+        name:
+          type: string
+          example: 租户管理员
+        scope:
+          type: string
+          enum: [TENANT, PLATFORM]
+        permissions:
+          type: array
+          items:
+            type: string
+    RoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+    RoleListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/RoleList'
+        traceId:
+          type: string
+    TeamMember:
+      type: object
+      required: [id, userId, email, displayName, roleCode, roleName, status, joinedAt]
+      properties:
+        id:
+          type: string
+          example: tm_2
+        userId:
+          type: string
+          example: usr_3
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        roleCode:
+          type: string
+          example: DISPATCHER
+        roleName:
+          type: string
+          example: 签派员
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
+        joinedAt:
+          type: string
+          format: date-time
+    TeamMemberList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamMember'
+    TeamMemberListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TeamMemberList'
+        traceId:
+          type: string
+    TeamMemberResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TeamMember'
+        traceId:
+          type: string
+    AddTeamMemberRequest:
+      type: object
+      required: [email, displayName, roleCode]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        roleCode:
+          type: string
+          enum: [TENANT_ADMIN, DISPATCHER, VIEWER]
+    AddTeamMemberResponse:
+      type: object
+      required: [member, initialPassword]
+      properties:
+        member:
+          $ref: '#/components/schemas/TeamMember'
+        initialPassword:
+          type: string
+          description: 一次性初始密码，仅本次创建响应返回
+    AddTeamMemberResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AddTeamMemberResponse'
+        traceId:
+          type: string
+    UpdateTeamMemberRequest:
+      type: object
+      properties:
+        roleCode:
+          type: string
+          enum: [TENANT_ADMIN, DISPATCHER, VIEWER]
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
+    Subscription:
+      type: object
+      required: [planCode, planName, status, startsAt, calcQuotaMonthly, calcUsed, remaining, features]
+      properties:
+        planCode:
+          type: string
+          example: starter
+        planName:
+          type: string
+          example: 入门版
+        status:
+          type: string
+          example: ACTIVE
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+        calcQuotaMonthly:
+          type: integer
+          example: 100
+        calcUsed:
+          type: integer
+          example: 12
+        remaining:
+          type: integer
+          example: 88
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+    SubscriptionResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/Subscription'
+        traceId:
+          type: string
+    UsageRecord:
+      type: object
+      required: [id, occurredAt, action, target, units, status]
+      properties:
+        id:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        action:
+          type: string
+          example: CREATE
+        target:
+          type: string
+          example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+        units:
+          type: integer
+          example: 1
+        status:
+          type: string
+          enum: [SUCCEEDED, REFUNDED]
+    UsagePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageRecord'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+    SubscriptionUsageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/UsagePage'
+        traceId:
+          type: string
+    WorkspaceUsage:
+      type: object
+      required: [period, calcUsed, calcQuota, remaining]
+      properties:
+        period:
+          type: string
+          example: '2026-12'
+        calcUsed:
+          type: integer
+        calcQuota:
+          type: integer
+        remaining:
+          type: integer
+    WorkspaceCounts:
+      type: object
+      required: [draft, calculated]
+      properties:
+        draft:
+          type: integer
+        calculated:
+          type: integer
+    WorkspaceRecentPlan:
+      type: object
+      required: [id, planNo, origin, destination, etdUtc, status, createdAt]
+      properties:
+        id:
+          type: string
+        planNo:
+          type: string
+        origin:
+          type: string
+        destination:
+          type: string
+        etdUtc:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [DRAFT, CALCULATED, ARCHIVED]
+        createdAt:
+          type: string
+          format: date-time
+    WorkspaceSummary:
+      type: object
+      required: [usage, counts, recentPlans, notices]
+      properties:
+        usage:
+          $ref: '#/components/schemas/WorkspaceUsage'
+        counts:
+          $ref: '#/components/schemas/WorkspaceCounts'
+        recentPlans:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkspaceRecentPlan'
+        notices:
+          type: array
+          items:
+            type: string
+    WorkspaceSummaryResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/WorkspaceSummary'
         traceId:
           type: string

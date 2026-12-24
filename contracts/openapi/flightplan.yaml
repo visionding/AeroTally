@@ -13,6 +13,8 @@ tags:
     description: 飞行计划计算、保存、查询、版本与 OFP
   - name: fleet
     description: 租户机队机号管理
+  - name: flightplan-internal
+    description: 服务间内部接口（网关拒绝外网访问）
 paths:
   /api/v1/flight-plans/calculate:
     post:
@@ -717,6 +719,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/tenant-plan-stats:
+    get:
+      tags: [flightplan-internal]
+      operationId: getTenantPlanStats
+      summary: 租户计划统计（iam 工作台调用）
+      description: 返回指定租户未删除计划的草稿/已计算计数与最近 5 条计划；仅允许同租户或平台管理员访问。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^tn_[1-9][0-9]*$'
+            example: tn_1
+      responses:
+        '200':
+          description: 租户计划统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPlanStatsResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 无权访问该租户统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1480,5 +1524,56 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/MessageResponse'
+        traceId:
+          type: string
+    TenantPlanCounts:
+      type: object
+      required: [draft, calculated]
+      properties:
+        draft:
+          type: integer
+        calculated:
+          type: integer
+    TenantPlanStatsRecentPlan:
+      type: object
+      required: [id, planNo, origin, destination, etdUtc, status, createdAt]
+      properties:
+        id:
+          type: string
+        planNo:
+          type: string
+        origin:
+          type: string
+        destination:
+          type: string
+        etdUtc:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [DRAFT, CALCULATED, ARCHIVED]
+        createdAt:
+          type: string
+          format: date-time
+    TenantPlanStats:
+      type: object
+      required: [counts, recentPlans]
+      properties:
+        counts:
+          $ref: '#/components/schemas/TenantPlanCounts'
+        recentPlans:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantPlanStatsRecentPlan'
+    TenantPlanStatsResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TenantPlanStats'
         traceId:
           type: string
