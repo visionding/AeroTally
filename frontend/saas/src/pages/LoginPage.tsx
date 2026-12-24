@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
   ArrowRight,
   Building2,
   Gauge,
+  KeyRound,
   Loader2,
   Lock,
   Mail,
@@ -17,8 +18,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  listSsoProviders,
   login as loginRequest,
   selectTenant as selectTenantRequest,
+  startSsoLogin,
   type LoginRequest,
   type TenantOption,
 } from '@aerotally/api-client';
@@ -33,6 +36,13 @@ import { loginSchema, type LoginFormValues } from './login-schema';
 
 const LAST_EMAIL_KEY = 'aerotally.saas.lastEmail';
 
+const SSO_ERROR_MESSAGES: Record<string, string> = {
+  UNAUTHORIZED: '单点登录未完成或身份校验失败，请重新登录',
+  FORBIDDEN: '单点登录账号未开通或已停用，请联系管理员',
+  TENANT_DISABLED: '单点登录账号的租户不可用，请联系管理员',
+  SERVICE_UNAVAILABLE: '单点登录服务暂不可用，请稍后重试',
+};
+
 const FEATURES = [
   { icon: Route, title: '航路与燃油计算', description: '基于导航数据的航路规划、燃油与备降评估。' },
   { icon: Gauge, title: '多租户签派协作', description: '租户隔离、角色权限与审计留痕。' },
@@ -41,8 +51,12 @@ const FEATURES = [
 
 export function LoginPage(): JSX.Element {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const setSession = useAuthStore((state) => state.setSession);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(() => {
+    const code = searchParams.get('ssoError');
+    return code ? (SSO_ERROR_MESSAGES[code] ?? '单点登录失败，请重试') : null;
+  });
   const [selection, setSelection] = useState<{
     token: string;
     tenants: TenantOption[];
@@ -66,6 +80,41 @@ export function LoginPage(): JSX.Element {
   const loginMutation = useMutation({
     mutationFn: (payload: LoginRequest) => loginRequest(payload),
   });
+
+  const ssoProvidersQuery = useQuery({
+    queryKey: ['sso', 'providers'],
+    queryFn: async () => {
+      const response = await listSsoProviders();
+      return response.data?.providers ?? [];
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const ssoStartMutation = useMutation({
+    mutationFn: async (providerCode: string) => {
+      const response = await startSsoLogin(providerCode);
+      return response.data?.authorizationUrl ?? null;
+    },
+  });
+
+  const onSsoLogin = async (providerCode: string) => {
+    setFormError(null);
+    setSelectError(null);
+    try {
+      const authorizationUrl = await ssoStartMutation.mutateAsync(providerCode);
+      if (!authorizationUrl) {
+        setFormError('单点登录响应缺少跳转地址，请稍后重试');
+        return;
+      }
+      window.location.assign(authorizationUrl);
+    } catch (error) {
+      setFormError(resolveApiError(error, '单点登录暂不可用，请稍后重试'));
+    }
+  };
+
+  const ssoProviders = ssoProvidersQuery.data ?? [];
+  const ssoStartingCode = ssoStartMutation.isPending ? ssoStartMutation.variables : null;
 
   const selectMutation = useMutation({
     mutationFn: ({
@@ -372,6 +421,38 @@ export function LoginPage(): JSX.Element {
                       '登录'
                     )}
                   </Button>
+
+                  {ssoProviders.length > 0 ? (
+                    <div className="space-y-3 pt-1">
+                      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                        <span className="h-px flex-1 bg-border" />
+                        或使用企业单点登录
+                        <span className="h-px flex-1 bg-border" />
+                      </div>
+                      <div className="space-y-2">
+                        {ssoProviders.map((provider) => {
+                          const pending = ssoStartingCode === provider.code;
+                          return (
+                            <Button
+                              key={provider.code}
+                              type="button"
+                              variant="outline"
+                              className="w-full"
+                              disabled={ssoStartMutation.isPending || loginMutation.isPending}
+                              onClick={() => void onSsoLogin(provider.code)}
+                            >
+                              {pending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                              ) : (
+                                <KeyRound className="h-4 w-4" aria-hidden />
+                              )}
+                              {pending ? '正在跳转…' : provider.name}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <p className="text-center text-xs leading-relaxed text-muted-foreground">
                     演示账号见{' '}
