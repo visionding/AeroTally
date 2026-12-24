@@ -52,6 +52,8 @@ import type {
   WebhookEvent,
 } from '../generated/model';
 import type {
+  BatchCreateFlightPlanRequest,
+  CalcJob,
   CalculationResultView,
   CreateFleetAircraftRequest,
   CreateFlightPlanRequest,
@@ -1348,6 +1350,92 @@ function newPlanNo(now: Date): string {
     .padStart(6, '0')
     .slice(-6);
   return `FP-${date}-${suffix}`;
+}
+
+interface MockCalcJob {
+  id: string;
+  tenantCode: string;
+  userId: string;
+  input: FlightPlanInput;
+  createdAtMs: number;
+  queuedMs: number;
+  runningMs: number;
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+  planId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+const mockCalcJobs: MockCalcJob[] = [];
+let mockCalcJobCounter = 0;
+
+function nextCalcJobId(): string {
+  mockCalcJobCounter += 1;
+  return `cj_${mockCalcJobCounter}`;
+}
+
+function advanceMockCalcJob(job: MockCalcJob, nowMs = Date.now()): CalcJob {
+  if (job.status === 'QUEUED' && nowMs >= job.createdAtMs + job.queuedMs) {
+    job.status = 'RUNNING';
+    job.startedAt = new Date(job.createdAtMs + job.queuedMs).toISOString();
+  }
+  if (job.status === 'RUNNING' && nowMs >= job.createdAtMs + job.queuedMs + job.runningMs) {
+    const finished = new Date(job.createdAtMs + job.queuedMs + job.runningMs);
+    const finishedIso = finished.toISOString();
+    const result = buildMockCalculation(job.input, {
+      version: 1,
+      calculatedAt: finishedIso,
+      weatherSnapshotAt: finishedIso,
+    });
+    if (!result) {
+      job.status = 'FAILED';
+      job.errorCode = 'INTERNAL_ERROR';
+      job.errorMessage = '计算失败';
+      job.finishedAt = finishedIso;
+    } else {
+      const plan: StoredPlan = {
+        id: nextPlanId(),
+        planNo: newPlanNo(finished),
+        tenantCode: job.tenantCode,
+        status: 'CALCULATED',
+        version: 1,
+        input: job.input,
+        result,
+        createdBy: job.userId,
+        createdAt: finishedIso,
+        updatedAt: finishedIso,
+        versions: [
+          {
+            version: 1,
+            calculatedAt: finishedIso,
+            triggeredBy: job.userId,
+            triggerAction: 'CREATE',
+            navdataCycle: MOCK_NAVDATA_CYCLE.airacCode,
+            weatherSnapshotAt: finishedIso,
+            input: job.input,
+            result,
+          },
+        ],
+      };
+      mockPlans.push(plan);
+      notifyPlanCalculated(job.tenantCode, plan, 1);
+      job.status = 'SUCCEEDED';
+      job.planId = plan.id;
+      job.finishedAt = finishedIso;
+    }
+  }
+  return {
+    id: job.id,
+    status: job.status,
+    planId: job.planId ?? null,
+    errorCode: job.errorCode ?? null,
+    errorMessage: job.errorMessage ?? null,
+    createdAt: new Date(job.createdAtMs).toISOString(),
+    startedAt: job.startedAt ?? null,
+    finishedAt: job.finishedAt ?? null,
+  };
 }
 
 function toListItem(plan: StoredPlan): FlightPlanListItem {
@@ -5294,5 +5382,67 @@ export const handlers = [
       updatedAt: new Date().toISOString(),
     };
     return HttpResponse.json(ok({ ...mockSystemSettings }));
+  }),
+
+  http.post('*/api/v1/flight-plans/batch', async ({ request }) => {
+    const auth = authenticate(request, 'flightplan:create');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as BatchCreateFlightPlanRequest | null;
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    if (rawItems.length < 1 || rawItems.length > 20) {
+      return validationError([
+        { field: 'items', message: 'items 数量须为 1–20 项' },
+      ]);
+    }
+    const normalized: FlightPlanInput[] = [];
+    const issues: MockValidationIssue[] = [];
+    rawItems.forEach((rawItem, index) => {
+      if (typeof rawItem !== 'object' || rawItem === null) {
+        issues.push({ field: `items[${index}]`, message: '输入须为对象' });
+        return;
+      }
+      const input = normalizeInput(rawItem);
+      const itemIssues = validateInputForTenant(input, auth.tenantCode);
+      for (const issue of itemIssues) {
+        issues.push({
+          field: `items[${index}].${issue.field}`,
+          message: issue.message,
+        });
+      }
+      normalized.push(input);
+    });
+    if (issues.length > 0) return validationError(issues);
+
+    const nowMs = Date.now();
+    const jobIds: string[] = [];
+    normalized.forEach((input, index) => {
+      const job: MockCalcJob = {
+        id: nextCalcJobId(),
+        tenantCode: auth.tenantCode,
+        userId: auth.userId,
+        input,
+        createdAtMs: nowMs,
+        queuedMs: 800 + index * 300,
+        runningMs: 1200,
+        status: 'QUEUED',
+      };
+      mockCalcJobs.push(job);
+      jobIds.push(job.id);
+    });
+    return HttpResponse.json(ok({ jobIds }), { status: 202 });
+  }),
+
+  http.get('*/api/v1/calc-jobs/:jobId', ({ request, params }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const jobId = String(params.jobId ?? '');
+    if (!/^cj_[1-9][0-9]*$/.test(jobId)) {
+      return validationError([{ field: 'jobId', message: '任务编号格式不正确' }]);
+    }
+    const job = mockCalcJobs.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === jobId,
+    );
+    if (!job) return error(404, 'NOT_FOUND', '计算任务不存在或无权访问');
+    return HttpResponse.json(ok(advanceMockCalcJob(job)));
   }),
 ];

@@ -27,6 +27,7 @@ export * from './generated/notams/notams';
 export * from './generated/aero-info-internal/aero-info-internal';
 export * from './generated/iam-internal/iam-internal';
 export * from './generated/flight-plans/flight-plans';
+export * from './generated/calc-jobs/calc-jobs';
 export * from './generated/fleet/fleet';
 export * from './generated/flightplan-internal/flightplan-internal';
 export * as navdataModels from './generated/navdata-model';
