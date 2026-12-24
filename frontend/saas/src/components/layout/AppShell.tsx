@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
+  Code2,
   CreditCard,
   Database,
   LayoutDashboard,
@@ -21,6 +22,7 @@ import { useAuthStore } from '@/store/auth';
 
 const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }> = [
   { match: (pathname) => pathname === '/workspace', title: '工作台' },
+  { match: (pathname) => pathname === '/plans/compare', title: '计划对比' },
   { match: (pathname) => pathname === '/plans/new', title: '新建飞行计划' },
   { match: (pathname) => /^\/plans\/[^/]+\/edit$/.test(pathname), title: '编辑草稿' },
   { match: (pathname) => pathname === '/plans', title: '计划库' },
@@ -29,6 +31,7 @@ const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }
   { match: (pathname) => pathname === '/navdata', title: '基础数据' },
   { match: (pathname) => pathname === '/team', title: '团队与权限' },
   { match: (pathname) => pathname === '/subscription', title: '订阅与用量' },
+  { match: (pathname) => pathname === '/developer', title: '开发者' },
 ];
 
 function pageTitle(pathname: string): string {
@@ -47,6 +50,7 @@ export function AppShell(): JSX.Element {
   const canReadNavdata = usePermission('navdata:read');
   const canReadTeam = usePermission('team:read');
   const canReadSubscription = usePermission('subscription:read');
+  const canManageDeveloper = usePermission('developer:manage');
   const pathname = location.pathname;
   const plansActive =
     pathname === '/plans' ||
@@ -155,7 +159,7 @@ export function AppShell(): JSX.Element {
             </NavLink>
           ) : null}
 
-          {canReadTeam || canReadSubscription ? (
+          {canReadTeam || canReadSubscription || canManageDeveloper ? (
             <div className="my-3 border-t border-white/10 pt-3" />
           ) : null}
 
@@ -190,6 +194,23 @@ export function AppShell(): JSX.Element {
             >
               <CreditCard className="h-4 w-4" aria-hidden />
               订阅与用量
+            </NavLink>
+          ) : null}
+
+          {canManageDeveloper ? (
+            <NavLink
+              to="/developer"
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+                  isActive
+                    ? 'bg-white/10 font-medium text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                )
+              }
+            >
+              <Code2 className="h-4 w-4" aria-hidden />
+              开发者
             </NavLink>
           ) : null}
         </div>

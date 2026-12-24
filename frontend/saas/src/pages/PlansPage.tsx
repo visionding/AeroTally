@@ -12,6 +12,7 @@ import {
   FileDown,
   FilePlus2,
   FileText,
+  GitCompareArrows,
   Loader2,
   Plus,
   RefreshCw,
@@ -38,6 +39,7 @@ import { extractApiError, resolveApiError } from '@/lib/api-error';
 import { formatUtc } from '@/lib/format';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
 import { usePermission } from '@/lib/permissions';
+import { buildCompareHref } from '@/pages/compare-params';
 
 const STATUS_VALUES = ['ALL', 'DRAFT', 'CALCULATED', 'ARCHIVED'] as const;
 type StatusFilter = (typeof STATUS_VALUES)[number];
@@ -89,6 +91,7 @@ export function PlansPage(): JSX.Element {
   const [draft, setDraft] = useState<FilterDraft>({ q, status, from, to, sort });
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
 
   const canCreate = usePermission('flightplan:create');
   const canUpdate = usePermission('flightplan:update');
@@ -98,6 +101,10 @@ export function PlansPage(): JSX.Element {
   useEffect(() => {
     setDraft({ q, status, from, to, sort });
   }, [q, status, from, to, sort]);
+
+  useEffect(() => {
+    setSelectedForCompare([]);
+  }, [q, status, from, to, sort, page, size]);
 
   const params: flightplanModels.ListFlightPlansParams = {
     page,
@@ -198,6 +205,27 @@ export function PlansPage(): JSX.Element {
     if (nextSize !== 20) next.set('size', String(nextSize));
     else next.delete('size');
     setParams(next);
+  };
+
+  const toggleCompare = (id: string) => {
+    setSelectedForCompare((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.length >= 2) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const compareSelected = () => {
+    const selected = selectedForCompare
+      .map((id) => items.find((item) => item.id === id))
+      .filter((item): item is flightplanModels.FlightPlanListItem => Boolean(item));
+    if (selected.length !== 2) return;
+    navigate(
+      buildCompareHref(
+        { planId: selected[0].id, version: selected[0].version },
+        { planId: selected[1].id, version: selected[1].version },
+      ),
+    );
   };
 
   const handleExport = async (
@@ -354,15 +382,45 @@ export function PlansPage(): JSX.Element {
               </span>
             ) : null}
           </div>
-          {canCreate ? (
-            <Link
-              to="/plans/new"
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedForCompare.length > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-9 text-xs text-muted-foreground"
+                onClick={() => setSelectedForCompare([])}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+                清除选择
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 px-3.5"
+              disabled={selectedForCompare.length !== 2}
+              title={
+                selectedForCompare.length === 2
+                  ? '对比所选两份计划'
+                  : '请勾选两份已计算或已归档的计划进行对比'
+              }
+              onClick={compareSelected}
             >
-              <Plus className="h-4 w-4" aria-hidden />
-              新建飞行计划
-            </Link>
-          ) : null}
+              <GitCompareArrows className="h-4 w-4" aria-hidden />
+              对比所选
+              {selectedForCompare.length > 0 ? ` (${selectedForCompare.length}/2)` : ''}
+            </Button>
+            {canCreate ? (
+              <Link
+                to="/plans/new"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                新建飞行计划
+              </Link>
+            ) : null}
+          </div>
         </div>
 
         {listQuery.isLoading ? (
@@ -420,9 +478,12 @@ export function PlansPage(): JSX.Element {
           </div>
         ) : (
           <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
+            <table className="w-full min-w-[1020px] text-sm">
               <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
                 <tr>
+                  <th className="w-10 px-3 py-2.5 font-medium">
+                    <span className="sr-only">选择对比</span>
+                  </th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">计划号</th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">航线</th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">机型 / 机号</th>
@@ -433,11 +494,37 @@ export function PlansPage(): JSX.Element {
                 </tr>
               </thead>
               <tbody>
-                {items.map((plan) => (
+                {items.map((plan) => {
+                  const compareChecked = selectedForCompare.includes(plan.id);
+                  const compareDisabled =
+                    plan.status === 'DRAFT' ||
+                    (!compareChecked && selectedForCompare.length >= 2);
+                  return (
                   <tr
                     key={plan.id}
                     className="border-t border-border/70 align-middle transition-colors hover:bg-secondary/20"
                   >
+                    <td className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label={
+                          plan.status === 'DRAFT'
+                            ? `${plan.planNo} 为草稿，无法对比`
+                            : `选择 ${plan.planNo} 用于对比`
+                        }
+                        title={
+                          plan.status === 'DRAFT'
+                            ? '草稿尚未计算，无法对比'
+                            : compareDisabled
+                              ? '最多选择两份计划进行对比'
+                              : '选择用于对比'
+                        }
+                        checked={compareChecked}
+                        disabled={compareDisabled}
+                        onChange={() => toggleCompare(plan.id)}
+                      />
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       <Link
                         to={`/plans/${plan.id}`}
@@ -563,7 +650,8 @@ export function PlansPage(): JSX.Element {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
