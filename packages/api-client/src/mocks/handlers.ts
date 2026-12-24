@@ -580,8 +580,10 @@ const mockNotifications: MockNotification[] = [
 let mockNotificationCounter = 1;
 
 function stripNotification(item: MockNotification): Notification {
-  const { tenantCode: _tenantCode, userId: _userId, ...rest } = item;
-  return rest;
+  const rest: Partial<MockNotification> = { ...item };
+  delete rest.tenantCode;
+  delete rest.userId;
+  return rest as Notification;
 }
 
 function notifyPlanCalculated(
@@ -657,8 +659,9 @@ const mockWebhooks: MockWebhook[] = [
 let mockWebhookCounter = 1;
 
 function stripTenant<T extends { tenantCode: string }>(item: T): Omit<T, 'tenantCode'> {
-  const { tenantCode: _tenantCode, ...rest } = item;
-  return rest;
+  const rest: Partial<T> = { ...item };
+  delete rest.tenantCode;
+  return rest as Omit<T, 'tenantCode'>;
 }
 
 function randomHex(bytes: number): string {
