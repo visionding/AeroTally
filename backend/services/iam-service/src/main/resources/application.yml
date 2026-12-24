@@ -79,6 +79,13 @@ aerotally:
       public-base-url: ${SAAS_PUBLIC_URL:http://localhost:5174}
       mail-enabled: ${INVITATION_MAIL_ENABLED:false}
       from: ${INVITATION_MAIL_FROM:no-reply@aerotally.local}
+    sso:
+      callback-base-url: ${SSO_CALLBACK_BASE_URL:http://localhost:8080}
+      success-url: ${SSO_SUCCESS_URL:http://localhost:5174/sso/callback}
+      failure-url: ${SSO_FAILURE_URL:http://localhost:5174/sso/callback}
+      state-ttl: 5m
+      ticket-ttl: 2m
+      providers: []
 
 management:
   endpoints:

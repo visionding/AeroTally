@@ -20,7 +20,7 @@ import org.springframework.security.oauth2.server.resource.web.BearerTokenResolv
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({AuthProperties.class, InvitationProperties.class})
+@EnableConfigurationProperties({AuthProperties.class, InvitationProperties.class, SsoProperties.class})
 public class IamConfig {
 
     @Bean
@@ -41,6 +41,7 @@ public class IamConfig {
             if ("/api/v1/auth/login".equals(uri) || "/api/v1/auth/refresh".equals(uri)
                     || "/api/v1/auth/select-tenant".equals(uri)
                     || "/api/v1/auth/accept-invitation".equals(uri)
+                    || uri.startsWith("/api/v1/auth/sso/")
                     || "/internal/v1/api-keys/exchange".equals(uri)) {
                 return null;
             }

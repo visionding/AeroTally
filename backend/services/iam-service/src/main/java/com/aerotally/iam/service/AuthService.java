@@ -114,9 +114,31 @@ public class AuthService {
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS, "邮箱或密码错误");
         }
         loginAttemptService.clear(email, clientIp);
+        return completeLogin(user, tenantCode, clientIp, Map.of());
+    }
 
+    /**
+     * Completes login for an identity already verified by an external OIDC provider.
+     * Accounts are never auto-provisioned: the verified email must match an active local account.
+     */
+    public LoginOutcome ssoLogin(String rawEmail, String providerCode, String clientIp) {
+        String email = normalizeEmail(rawEmail);
+        UserAccount user = findUserByEmail(email);
+        if (user == null || !"ACTIVE".equals(user.getStatus())) {
+            recordLoginFailure(email, clientIp, user, "SSO_ACCOUNT_UNAVAILABLE");
+            throw new ApiException(ErrorCode.FORBIDDEN, "单点登录账号未开通或已停用，请联系管理员");
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("authMethod", "SSO");
+        extra.put("provider", providerCode);
+        return completeLogin(user, null, clientIp, extra);
+    }
+
+    private LoginOutcome completeLogin(UserAccount user, String tenantCode, String clientIp,
+                                       Map<String, Object> auditExtra) {
+        String email = user.getEmail();
         if (Boolean.TRUE.equals(user.getPlatformAdmin())) {
-            recordLoginSuccess(user, null, null, clientIp, true);
+            recordLoginSuccess(user, null, null, clientIp, true, auditExtra);
             return platformAdminLogin(user);
         }
 
@@ -138,7 +160,7 @@ public class AuthService {
                 recordLoginFailure(email, clientIp, user, "TENANT_DISABLED");
                 throw new ApiException(ErrorCode.TENANT_DISABLED, "租户已停用，请联系管理员");
             }
-            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false);
+            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false, auditExtra);
             return tenantLogin(user, selected);
         }
 
@@ -149,7 +171,7 @@ public class AuthService {
         }
         if (activeMemberships.size() == 1) {
             MembershipView selected = activeMemberships.get(0);
-            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false);
+            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false, auditExtra);
             return tenantLogin(user, selected);
         }
 
@@ -157,6 +179,7 @@ public class AuthService {
         selectionDetail.put("email", email);
         selectionDetail.put("clientIp", clientIp);
         selectionDetail.put("tenantCount", activeMemberships.size());
+        selectionDetail.putAll(auditExtra);
         auditLogService.record(null, user.getId(), "login.selection_required", "user",
                 PublicId.encode(USER_ID_PREFIX, user.getId()), AuditLogService.RESULT_SUCCESS, selectionDetail);
         List<Long> membershipIds = activeMemberships.stream().map(MembershipView::getMembershipId).toList();
@@ -288,6 +311,11 @@ public class AuthService {
 
     private void recordLoginSuccess(UserAccount user, Long tenantId, String tenantCode,
                                     String clientIp, boolean platformAdmin) {
+        recordLoginSuccess(user, tenantId, tenantCode, clientIp, platformAdmin, Map.of());
+    }
+
+    private void recordLoginSuccess(UserAccount user, Long tenantId, String tenantCode,
+                                    String clientIp, boolean platformAdmin, Map<String, Object> extra) {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("email", user.getEmail());
         if (clientIp != null) {
@@ -297,6 +325,9 @@ public class AuthService {
             detail.put("tenantCode", tenantCode);
         }
         detail.put("platformAdmin", platformAdmin);
+        if (extra != null) {
+            detail.putAll(extra);
+        }
         auditLogService.record(tenantId, user.getId(), "login.success", "user",
                 PublicId.encode(USER_ID_PREFIX, user.getId()), AuditLogService.RESULT_SUCCESS, detail);
     }
