@@ -164,6 +164,15 @@ body,
   align-items: center;
 }
 
+.auto-refresh-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(28, 31, 35, 0.72);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .stack-gap {
   display: flex;
   flex-direction: column;
