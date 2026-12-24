@@ -50,6 +50,7 @@ aerotally:
   calculation:
     bulkhead-permits: ${CALC_BULKHEAD_PERMITS:0}
     bulkhead-wait-ms: ${CALC_BULKHEAD_WAIT_MS:0}
+    single-flight-timeout-ms: ${CALC_SINGLE_FLIGHT_TIMEOUT_MS:8000}
   security:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
@@ -57,6 +58,8 @@ aerotally:
     navdata-base-url: ${NAVDATA_BASE_URL:http://localhost:8082}
     aero-info-base-url: ${AERO_INFO_BASE_URL:http://localhost:8083}
     iam-base-url: ${IAM_BASE_URL:http://localhost:8081}
+    connect-timeout-ms: ${CLIENT_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${CLIENT_READ_TIMEOUT_MS:5000}
 
 rocketmq:
   name-server: ${ROCKETMQ_NAMESRV:127.0.0.1:9876}

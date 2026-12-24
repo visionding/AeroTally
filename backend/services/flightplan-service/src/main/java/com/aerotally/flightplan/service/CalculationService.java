@@ -31,6 +31,7 @@ import com.aerotally.flightplan.generated.model.TrajectoryPoint;
 import com.aerotally.flightplan.generated.model.Warning;
 import com.aerotally.flightplan.generated.model.WeatherBriefing;
 import com.aerotally.flightplan.generated.model.WeightResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -54,10 +55,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Service
 public class CalculationService {
@@ -68,21 +70,28 @@ public class CalculationService {
     private final FlightPlanCalculator calculator = new FlightPlanCalculator();
     private final Semaphore bulkhead;
     private final long bulkheadWaitMs;
+    private final long singleFlightTimeoutMs;
+    private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<String, CompletableFuture<PreparedCalculation>> inFlight =
             new ConcurrentHashMap<>();
 
     public CalculationService(NavdataClient navdataClient,
                               AeroInfoClient aeroInfoClient,
                               AircraftRegistrationMapper registrationMapper,
+                              ObjectMapper objectMapper,
                               @Value("${aerotally.calculation.bulkhead-permits:0}") int bulkheadPermits,
-                              @Value("${aerotally.calculation.bulkhead-wait-ms:0}") long bulkheadWaitMs) {
+                              @Value("${aerotally.calculation.bulkhead-wait-ms:0}") long bulkheadWaitMs,
+                              @Value("${aerotally.calculation.single-flight-timeout-ms:8000}")
+                              long singleFlightTimeoutMs) {
         this.navdataClient = navdataClient;
         this.aeroInfoClient = aeroInfoClient;
         this.registrationMapper = registrationMapper;
+        this.objectMapper = objectMapper;
         int permits = bulkheadPermits > 0
                 ? bulkheadPermits : Math.max(2, Runtime.getRuntime().availableProcessors() * 2);
         this.bulkhead = new Semaphore(permits, true);
         this.bulkheadWaitMs = Math.max(0L, bulkheadWaitMs);
+        this.singleFlightTimeoutMs = Math.max(1L, singleFlightTimeoutMs);
     }
 
     public record PreparedCalculation(FlightPlanInput input, CalculationResultView result) {
@@ -189,7 +198,7 @@ public class CalculationService {
         CompletableFuture<PreparedCalculation> mine = new CompletableFuture<>();
         CompletableFuture<PreparedCalculation> existing = inFlight.putIfAbsent(key, mine);
         if (existing != null) {
-            return awaitInFlight(existing);
+            return copyOf(awaitInFlight(key, existing));
         }
         try {
             boolean acquired;
@@ -291,16 +300,34 @@ public class CalculationService {
     }
 
     public CalculationResultView withVersion(CalculationResultView result, int version) {
-        if (result != null && result.getMeta() != null) {
-            result.getMeta().setVersion(version);
+        if (result == null) {
+            return null;
         }
-        return result;
+        CalculationResultView copy = objectMapper.convertValue(result, CalculationResultView.class);
+        if (copy.getMeta() != null) {
+            copy.getMeta().setVersion(version);
+        }
+        return copy;
     }
 
-    private static PreparedCalculation awaitInFlight(CompletableFuture<PreparedCalculation> future) {
+    private PreparedCalculation copyOf(PreparedCalculation source) {
+        FlightPlanInput inputCopy = objectMapper.convertValue(source.input(), FlightPlanInput.class);
+        CalculationResultView resultCopy = objectMapper.convertValue(source.result(), CalculationResultView.class);
+        return new PreparedCalculation(inputCopy, resultCopy);
+    }
+
+    private PreparedCalculation awaitInFlight(String key, CompletableFuture<PreparedCalculation> future) {
         try {
-            return future.join();
-        } catch (CompletionException ex) {
+            return future.get(singleFlightTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            if (!future.isDone()) {
+                inFlight.remove(key, future);
+            }
+            throw new ApiException(ErrorCode.CALC_BUSY, "计算服务繁忙，请稍后重试");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ErrorCode.CALC_BUSY, "计算服务繁忙，请稍后重试");
+        } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
             if (cause instanceof RuntimeException runtimeException) {
                 throw runtimeException;
