@@ -218,6 +218,21 @@ flowchart LR
 - `MockWeatherProvider` / `MockNotamProvider` 读取 `fixtures/`（与前端 MSW 同源），按站点 + 时间确定性生成；支持注入“延迟/失败”场景用于验证熔断与降级。
 - 风温以站点/高度层剖面样例代替真实 WAFS GRIB2 网格；真实网格解析（P2）在适配器内完成，对外模型不变。
 
+### 3.8 可选外部 Provider（NOAA AWC / FAA NOTAM）
+
+默认两个子模块都使用 `mock`，离线即可演示。通过环境变量显式开启真实适配器：
+
+| 能力 | 选择配置 | 适配器 | 默认上游 | 说明 |
+| --- | --- | --- | --- | --- |
+| 气象 METAR/TAF | `aerotally.aero-info.weather.provider=noaa-awc`（`AERO_INFO_WEATHER_PROVIDER`） | `NoaaAwcWeatherProvider` | `https://aviationweather.gov/api/data` | 调用 AWC `metar`/`taf` JSON 接口；`obsTime`/`issueTime`、`validTimeFrom/To` 归一化为 `WeatherObservation`，source=`NOAA_AWC`。无需密钥；建议通过 `NOAA_AWC_USER_AGENT` 带上应用与联系人信息并遵守 AWC 使用条款 |
+| NOTAM | `aerotally.aero-info.notam.provider=faa`（`AERO_INFO_NOTAM_PROVIDER`） | `FaaNotamProvider` | `https://external-api.faa.gov/notamapi/v1` | 调用 `GET /notams?icaoLocation=...&pageSize=...&pageNum=...&responseFormat=geoJson`；请求头 `client_id`/`client_secret` 来自 `FAA_NOTAM_CLIENT_ID`/`FAA_NOTAM_CLIENT_SECRET`；映射 `coreNOTAMData.notam`，按 `effectiveStart/effectiveEnd` 与请求时间窗口过滤，按 id 去重，source=`FAA_NOTAM` |
+
+- **降级**：上游超时、非 2xx、空/畸形响应或 missing station 时，默认回退到确定性 Mock，记录 `source=MOCK_FALLBACK` 且 `stale=true`，内部简报顶层 `stale` 随之为 true；设置 `*_FALLBACK_TO_MOCK=false` 时返回 `503 SERVICE_UNAVAILABLE`。FAA NOTAM 返回空列表属于正常“无有效通告”，不回退。
+- **启动校验**：启用 `faa` 时缺少客户端凭据会启动失败；未知 provider 取值会启动失败，避免拼写错误静默退回 Mock。
+- **超时与限制**：`RestClient` + JDK `HttpClient`，连接/读取超时可通过 `*_CONNECT_TIMEOUT`/`*_READ_TIMEOUT` 配置；禁止重定向；FAA 分页默认最多 2 页、每页最多 50 条（受 `FAA_NOTAM_MAX_PAGES` 约束，硬上限 10 页）。
+- **风温限制**：NOAA AWC 的 `windtemp` 仅覆盖美国部分区域且已不提供全球点查询；启用 `noaa-awc` 后 `wind()` 仍委托给确定性 Mock，待后续接入 WAFS/网格 Provider 时替换。内部简报顶层 `source` 会合并展示子模块来源（如 `NOAA_AWC+FAA_NOTAM`）。
+- **合规与安全**：FAA 密钥只从环境/密钥管理注入，日志只记录 HTTP 状态或异常类型，不记录凭据与请求体；外部数据可能延迟、缺失或受供应商条款约束，仍不得作为放行依据，生产接入前需确认数据许可、配额与告警流程。
+
 ---
 
 ## 4. 数据存储设计
