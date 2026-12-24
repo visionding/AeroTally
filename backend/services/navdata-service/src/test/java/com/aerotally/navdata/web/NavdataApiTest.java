@@ -125,6 +125,29 @@ class NavdataApiTest {
     }
 
     @Test
+    void opsCycleRequiresAuthenticationAndReturnsActiveCycleCounts() throws Exception {
+        mockMvc.perform(get("/internal/v1/ops/cycle"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void opsCycleReturnsActiveCycleAndReferenceDataCounts() throws Exception {
+        mockMvc.perform(get("/internal/v1/ops/cycle"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.airacCode").value("DEMO-2614"))
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.counts.airports").value(35))
+                .andExpect(jsonPath("$.data.counts.runways").isNumber())
+                .andExpect(jsonPath("$.data.counts.waypoints").isNumber())
+                .andExpect(jsonPath("$.data.counts.airways").isNumber())
+                .andExpect(jsonPath("$.data.counts.aircraftTypes").value(5))
+                .andExpect(jsonPath("$.data.counts.fuelPolicies").value(3))
+                .andExpect(jsonPath("$.data.generatedAt").exists());
+    }
+
+    @Test
     @WithMockUser(authorities = "navdata:read")
     void calcContextResolvesAirportsRoutePointsAirwaysAircraftAndPolicy() throws Exception {
         String body = """
