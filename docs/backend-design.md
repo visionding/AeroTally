@@ -188,7 +188,7 @@ sequenceDiagram
 | `sigmet` | id、source、source_id、phenomenon、valid_from、valid_to、polygon(geography)、alt_from_ft、alt_to_ft、raw、parsed(JSONB) |
 | `notam` | id、source、notam_id、fir、airport_icao、classification、valid_from、valid_to、schedule_text、text、parsed(JSONB)、revision、hash、ingested_at；唯一键 `(source, notam_id, revision)` |
 | `sync_cursor` | provider、dataset、cursor、last_success_at |
-| `sync_run` | id、provider、dataset、started_at、finished_at、status、fetched、upserted、failed、error_msg |
+| `sync_run` | id、public_id、provider、dataset、started_at、finished_at、duration_ms、status、fetched、upserted、failed、error_code |
 
 - 解析在适配器内完成（原文也保留）；计算引擎只读 `parsed`/列字段。
 - NOTAM 的 `parsed` 至少抽取：机场/FIR、生效窗口、跑道/航路关联、高度影响（能解析则结构化，否则保留原文 + 关键字规则）；`upsert` 幂等。
@@ -262,7 +262,7 @@ flowchart LR
 | 分区（P1） | `audit_log`、`usage_record`、`flight_plan_snapshot` 按月 RANGE 分区；Demo 先用普通表 + 清理策略 |
 | PostGIS | 机场/航路点存 lat/lon + `geography(Point)` 生成列 + GiST 索引；范围/邻近查询用原生 `ST_DWithin`；距离计算仍在 Java（Haversine） |
 | 乐观锁 | 计划更新带 `version` 字段（MyBatis-Plus `@Version`），并发编辑冲突返回 409 |
-| 保留策略 | 气象快照 30 天、NOTAM 过期后 +7 天删除、`sync_run` 90 天、审计 ≥ 1 年；DBA 定时清理任务（SQL/调度） |
+| 保留策略 | 气象快照 30 天、NOTAM 过期后 +7 天删除、`sync_run` 90 天且最多 10,000 行（应用写入时清理）、审计 ≥ 1 年；其余由 DBA 定时清理任务（SQL/调度） |
 | 读扩展（P2） | 读多写少后可加只读副本 / PgBouncer；当前不提前做 |
 
 ### 4.3 Redis 使用
@@ -328,7 +328,7 @@ flowchart LR
   - 迁移 `V3__calc_ops_metrics.sql`（PG/H2 同步）给 `flight_plan_snapshot` 增加 `duration_ms`，并新建 `calc_failure`（`tenant_id`、`plan_id`、`plan_no`、`error_code`、`message`、`trace_id`、`occurred_at`）。
   - `FlightPlanService.prepareMeasured` 在预览/创建/重算的准备阶段计时，并将抛出的 `RuntimeException` 记入 `calc_failure`（`ApiException` 取错误码，`RestClientException` 记 `SERVICE_UNAVAILABLE`，其余 `INTERNAL_ERROR`；消息截断 500 字符；写失败只告警不影响主流程）。快照插入时记录 `duration_ms`。
   - `OpsCalcStatsService` 按 from/to（缺省近 24h、最大 366 天、from < to）统计异步任务排队/运行数（该时间范围内创建的 `calc_job` 中状态 `QUEUED`/`RUNNING` 的数量）、成功数（快照）、失败数与失败率（4 位小数）、最近 20 条失败；P95 用最近秩法（`ceil(0.95*n)-1`）从 `duration_ms` 计算；`planId` 对外用 `fp_` 公共标识。`MonitorOpsClient.CalcStatsData` 透传 `queued`/`running`，`MonitorService.calcTasks` 不再写死 0。
-- **aero-info 同步记录**：`SyncRunTracker` 为 `@Component`，通过 `JdbcTemplate` 将每次气象 `metar`/`taf` 与 NOTAM 拉取（成功或失败）写入 `sync_run` 表（迁移 `V1__sync_run.sql`，PG/H2 同步）：`public_id` 为 `sr_` + DB id、`dataset`、`provider`、`status`、`started_at`/`finished_at`/`duration_ms`、`fetched`/`upserted`/`failed`、`error_msg`（失败异常消息截断 500 字符）；`upserted` 固定为 0（当前为查询缓存型供应，未做持久化写入）。`GET /internal/v1/ops/sync-runs?limit=` 按 `started_at DESC, id DESC` 读取最近记录，`lastSuccessAt` 由同一数据集此前最近成功记录的 `finished_at` 计算；记录跨进程重启保留（保留策略见 §2 的 `sync_run` 90 天）。`application-memory.yml` 使用 H2 内存库执行同一 Flyway 迁移。
+- **aero-info 同步记录**：`SyncRunTracker` 为 `@Component`，通过 `JdbcTemplate` 将每次气象 `metar`/`taf` 与 NOTAM 拉取（成功或失败）写入 `sync_run` 表（迁移 `V1__sync_run.sql`，PG/H2 同步）：`public_id` 为 `sr_` + DB id、`dataset`、`provider`、`status`、`started_at`/`finished_at`/`duration_ms`、`fetched`/`upserted`/`failed`、`error_code`（仅稳定错误类别：`UPSTREAM_HTTP_<status>`、`UPSTREAM_TIMEOUT`、`UPSTREAM_IO`、`UPSTREAM_ERROR`、`PROVIDER_ERROR`，不保存原始异常消息/上游响应）；`upserted` 固定为 0（当前为查询缓存型供应，未做持久化写入）。每次写入后按 `started_at` 清理超过 90 天及超出最新 10,000 行的记录。`GET /internal/v1/ops/sync-runs?limit=` 按 `started_at DESC, id DESC` 读取最近记录，`lastSuccessAt` 由同一数据集此前最近成功记录的 `finished_at` 计算（索引 `dataset, status, id`）；记录跨进程重启保留。`application-memory.yml` 使用 H2 内存库执行同一 Flyway 迁移。
 - **navdata 周期统计**：`NavdataOpsService` 读取当前 ACTIVE `navdata_cycle`（按 `effective_from DESC` 取第一条）并用各参考数据 mapper 统计机场/跑道/航路点/航路/机型/燃油政策数量；无生效周期时仅返回 `generatedAt` 与计数。
 - **iam 聚合**：
   - `MonitorProperties`（前缀 `aerotally.monitor`）配置上游超时（默认 500ms）与健康探针目标列表（gateway/iam/navdata/aero-info/flightplan）；`IamClientConfig` 构造带 Bearer 与 `X-Trace-Id` 透传、短超时的 `RestClient`。
@@ -337,7 +337,7 @@ flowchart LR
   - 降级：dashboard 对 CALC_STATS / SYNC_RUNS / AIRAC 分别标记，overview 对 CALC_STATS / AIRAC 标记，jobs/calc-tasks 返回 `degraded` 布尔；不因单个上游失败返回 500。
   - **API 用量**：`groupBy=TENANT|DAY`，from/to 缺省近 7 天、最大 366 天；P0 以 `audit_log` 记录数近似调用量（TENANT 分组按租户名汇总并 limit 100，平台事件 key=`system`；DAY 分组使用 H2 兼容的 `usage_day` 别名），非真实请求级计量。
 - **Admin 前端**：`DashboardPage` 接入 `GET /api/v1/admin/dashboard/summary`；新增 `/monitor` 页面与导航项（`monitor:read`），展示概览 KPI、服务健康、AIRAC 周期与计数、同步任务、计算任务筛选与失败列表、API 用量筛选，以及降级提示；MSW 提供对应 mock。
-- **测试**：`IamMonitorApiTest`（6 个集成测试）覆盖仪表盘聚合与 KPI、降级区块、401/403 与 `monitor:read` 权限、overview/services/jobs/calc-tasks/api-usage（含参数校验）、jobs/calc-tasks 降级；`FlightplanInternalApiTest` 覆盖快照/失败/P95 聚合与 traceId；`NavdataApiTest` 覆盖 ops cycle 鉴权与计数；`AeroInfoApiTest` 覆盖 sync-runs 鉴权、气象/NOTAM 拉取记录持久化与 limit；`SyncRunTrackerTest` 覆盖成功/失败写入、错误截断与跨实例读取；`AeroInfoMigrationTest` 覆盖 H2 迁移建表。
+- **测试**：`IamMonitorApiTest`（6 个集成测试）覆盖仪表盘聚合与 KPI、降级区块、401/403 与 `monitor:read` 权限、overview/services/jobs/calc-tasks/api-usage（含参数校验）、jobs/calc-tasks 降级；`FlightplanInternalApiTest` 覆盖快照/失败/P95 聚合与 traceId；`NavdataApiTest` 覆盖 ops cycle 鉴权与计数；`AeroInfoApiTest` 覆盖 sync-runs 鉴权、气象/NOTAM 拉取记录持久化与 limit；`SyncRunTrackerTest` 覆盖成功/失败写入、稳定错误码映射、保留期/行数上限清理与跨实例读取；`AeroInfoMigrationTest` 覆盖 H2 迁移建表。
 
 ### 4.11 航空基础数据管理与 AIRAC 导入发布（M4）
 
