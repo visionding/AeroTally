@@ -118,7 +118,8 @@ public class GatewaySecurityConfig {
                                 "/.well-known/jwks.json",
                                 "/actuator/health",
                                 "/actuator/health/**",
-                                "/actuator/info"
+                                "/actuator/info",
+                                "/api-docs"
                         ).permitAll()
                         .pathMatchers("/internal/**").denyAll()
                         .anyExchange().authenticated())
@@ -141,7 +142,7 @@ public class GatewaySecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Trace-Id", "X-Requested-With"));
+        configuration.setAllowedHeaders(List.of("Authorization", "X-API-Key", "Content-Type", "Idempotency-Key", "X-Trace-Id", "X-Requested-With"));
         configuration.setExposedHeaders(List.of("X-Trace-Id", "Content-Disposition"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
