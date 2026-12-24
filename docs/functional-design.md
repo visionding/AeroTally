@@ -516,6 +516,7 @@ stateDiagram-v2
 ### 6.3 气象 / NOTAM（aero-info-service）
 
 > 气象与 NOTAM 由 `aero-info-service` 统一提供；内部按 `weather/` 与 `notam/` 子模块隔离，对外 API 路径保持 `/api/v1/weather/*` 与 `/api/v1/notams`。
+> 默认使用确定性 Mock（`source=MOCK`）；可通过 `AERO_INFO_WEATHER_PROVIDER=noaa-awc` 与 `AERO_INFO_NOTAM_PROVIDER=faa` 启用可选真实 Provider。上游失败回退时返回 `source=MOCK_FALLBACK`、`stale=true`，前端按 `stale` 展示告警。NOAA AWC 仅提供 METAR/TAF，风温剖面暂仍为 Mock。
 
 | 方法与路径 | 权限 | 使用页面 | 说明 |
 | --- | --- | --- | --- |
