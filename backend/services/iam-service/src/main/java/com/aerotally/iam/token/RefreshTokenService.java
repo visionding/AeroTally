@@ -116,6 +116,11 @@ public class RefreshTokenService {
         }
     }
 
+    @Transactional
+    public void revokeForMembership(long membershipId) {
+        mapper.revokeByMembership(membershipId, OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
     public Duration refreshTtl() {
         return properties.getRefreshTtl();
     }

@@ -56,6 +56,8 @@ aerotally:
   security:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
+  clients:
+    flightplan-base-url: ${FLIGHTPLAN_BASE_URL:http://localhost:8084}
   auth:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
