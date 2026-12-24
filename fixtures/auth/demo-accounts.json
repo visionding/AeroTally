@@ -48,6 +48,7 @@
         "flightplan:read",
         "flightplan:update",
         "navdata:read",
+        "subscription:manage",
         "subscription:read",
         "team:manage",
         "team:read"

@@ -6,6 +6,7 @@ const PUBLIC_AUTH_PATHS = [
   '/api/v1/auth/login',
   '/api/v1/auth/refresh',
   '/api/v1/auth/select-tenant',
+  '/api/v1/auth/sso',
 ];
 
 export function setAccessToken(token: string | null): void {
