@@ -5,6 +5,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -31,8 +32,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ErrorResponse> handleApiException(ApiException ex) {
         ErrorCode code = ex.errorCode();
-        return ResponseEntity.status(code.status())
-                .body(ErrorResponse.of(code, ex.getMessage(), ex.details()));
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(code.status());
+        if (code == ErrorCode.CALC_BUSY) {
+            builder.header(HttpHeaders.RETRY_AFTER, "2");
+        }
+        return builder.body(ErrorResponse.of(code, ex.getMessage(), ex.details()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
