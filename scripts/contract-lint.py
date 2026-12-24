@@ -27,7 +27,8 @@ STATUS_RE = re.compile(r"^(default|[1-5](\d\d|XX))$")
 
 
 def is_success(code) -> bool:
-    return str(code).startswith("2")
+    # 2xx responses carry the result; 3xx is valid for redirect-only operations (e.g. OIDC callbacks).
+    return str(code).startswith(("2", "3"))
 
 
 def collect_ops(doc: dict):
