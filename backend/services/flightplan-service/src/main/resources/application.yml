@@ -47,6 +47,9 @@ mybatis-plus:
     banner: false
 
 aerotally:
+  calculation:
+    bulkhead-permits: ${CALC_BULKHEAD_PERMITS:0}
+    bulkhead-wait-ms: ${CALC_BULKHEAD_WAIT_MS:0}
   security:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
