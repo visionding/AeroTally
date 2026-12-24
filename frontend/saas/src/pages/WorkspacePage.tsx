@@ -5,8 +5,10 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
+  CreditCard,
   Database,
   FileEdit,
+  Gauge,
   ListChecks,
   Loader2,
   Plane,
@@ -14,9 +16,9 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
-  Archive,
+  Users,
 } from 'lucide-react';
-import { listFlightPlans, type flightplanModels } from '@aerotally/api-client';
+import { getWorkspaceSummary, type WorkspaceSummary } from '@aerotally/api-client';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,31 +26,13 @@ import { PlanStatusBadge } from '@/components/StatusBadge';
 import { resolveApiError } from '@/lib/api-error';
 import { formatUtc } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
+import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 
-interface WorkspaceOverview {
-  recent: flightplanModels.FlightPlanListItem[];
-  total: number;
-  draft: number;
-  calculated: number;
-  archived: number;
-}
-
-async function fetchOverview(): Promise<WorkspaceOverview> {
-  const [recentRes, totalRes, draftRes, calculatedRes, archivedRes] = await Promise.all([
-    listFlightPlans({ page: 1, size: 5, sort: 'createdAtDesc', status: 'ALL' }),
-    listFlightPlans({ page: 1, size: 1, status: 'ALL' }),
-    listFlightPlans({ page: 1, size: 1, status: 'DRAFT' }),
-    listFlightPlans({ page: 1, size: 1, status: 'CALCULATED' }),
-    listFlightPlans({ page: 1, size: 1, status: 'ARCHIVED' }),
-  ]);
-  return {
-    recent: recentRes.data?.items ?? [],
-    total: totalRes.data?.total ?? 0,
-    draft: draftRes.data?.total ?? 0,
-    calculated: calculatedRes.data?.total ?? 0,
-    archived: archivedRes.data?.total ?? 0,
-  };
+function quotaTone(ratio: number): 'normal' | 'warning' | 'danger' {
+  if (ratio >= 1) return 'danger';
+  if (ratio >= 0.8) return 'warning';
+  return 'normal';
 }
 
 export function WorkspacePage(): JSX.Element {
@@ -57,45 +41,31 @@ export function WorkspacePage(): JSX.Element {
   const canCreatePlan = usePermission('flightplan:create');
   const canReadFleet = usePermission('fleet:read');
   const canReadNavdata = usePermission('navdata:read');
+  const canReadTeam = usePermission('team:read');
+  const canReadSubscription = usePermission('subscription:read');
 
-  const overviewQuery = useQuery({
-    queryKey: ['workspace', 'overview'],
-    queryFn: fetchOverview,
-    enabled: canReadPlans,
+  const summaryQuery = useQuery({
+    queryKey: ['workspace', 'summary'],
+    queryFn: async () => {
+      const response = await getWorkspaceSummary();
+      return response.data ?? null;
+    },
   });
-  const overview = overviewQuery.data;
+  const summary: WorkspaceSummary | null = summaryQuery.data ?? null;
   const displayName = me?.user.displayName || me?.user.email || '用户';
 
-  const statCards = [
-    {
-      label: '全部计划',
-      value: overview?.total,
-      icon: ListChecks,
-      to: '/plans',
-      tone: 'text-foreground',
-    },
-    {
-      label: '草稿',
-      value: overview?.draft,
-      icon: FileEdit,
-      to: '/plans?status=DRAFT',
-      tone: 'text-muted-foreground',
-    },
-    {
-      label: '已计算',
-      value: overview?.calculated,
-      icon: CheckCircle2,
-      to: '/plans?status=CALCULATED',
-      tone: 'text-success',
-    },
-    {
-      label: '已归档',
-      value: overview?.archived,
-      icon: Archive,
-      to: '/plans?status=ARCHIVED',
-      tone: 'text-muted-foreground',
-    },
-  ];
+  const usage = summary?.usage;
+  const quota = usage?.calcQuota ?? 0;
+  const used = usage?.calcUsed ?? 0;
+  const ratio = quota > 0 ? used / quota : 0;
+  const tone = quotaTone(ratio);
+  const percent = quota > 0 ? Math.min(100, Math.round(ratio * 100)) : 0;
+  const draftCount = summary?.counts.draft ?? 0;
+  const calculatedCount = summary?.counts.calculated ?? 0;
+  const recentPlans = summary?.recentPlans ?? [];
+  const notices = (summary?.notices ?? []).filter(
+    (notice) => !notice.includes('DEMO_DATA_NOT_FOR_DISPATCH') && !notice.includes('演示环境'),
+  );
 
   return (
     <div className="w-full space-y-5">
@@ -105,6 +75,17 @@ export function WorkspacePage(): JSX.Element {
           当前为演示环境（DEMO_DATA_NOT_FOR_DISPATCH），所有数据均为虚构演示数据，不作为实际飞行或签派依据。
         </span>
       </Alert>
+
+      {notices.map((notice) => (
+        <Alert
+          key={notice}
+          variant={notice.includes('已用尽') ? 'destructive' : 'warning'}
+          className="flex items-start gap-2"
+        >
+          <Gauge className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>{notice}</span>
+        </Alert>
+      ))}
 
       <section className="flex w-full flex-col gap-4 rounded-lg border border-border bg-card p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1.5">
@@ -147,31 +128,116 @@ export function WorkspacePage(): JSX.Element {
         </div>
       </section>
 
-      {canReadPlans ? (
-        <div className="grid w-full grid-cols-2 gap-3 xl:grid-cols-4">
-          {statCards.map(({ label, value, icon: Icon, to, tone }) => (
-            <Link
-              key={label}
-              to={to}
-              className="group rounded-lg border border-border bg-card p-4 shadow-sm transition-colors hover:border-ring/60 hover:bg-secondary/30"
-            >
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>{label}</span>
-                <Icon className={`h-4 w-4 ${tone}`} aria-hidden />
-              </div>
-              <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
-                {overviewQuery.isLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
-                ) : overviewQuery.isError ? (
-                  '—'
-                ) : (
-                  (value ?? 0).toLocaleString('en-US')
-                )}
-              </p>
-            </Link>
-          ))}
-        </div>
-      ) : null}
+      <div className="grid w-full gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <Card className="shadow-sm">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Gauge className="h-4 w-4" aria-hidden />
+                本月计算用量
+                {usage?.period ? <span className="font-mono text-[11px]">({usage.period})</span> : null}
+              </span>
+              {warningOrDanger(tone) ? (
+                <span
+                  className={cn(
+                    'text-[11px] font-semibold',
+                    tone === 'danger' ? 'text-destructive' : 'text-warning',
+                  )}
+                >
+                  {tone === 'danger' ? '已用尽' : `已使用 ${percent}%`}
+                </span>
+              ) : null}
+            </div>
+            {summaryQuery.isLoading ? (
+              <Loader2 className="mt-3 h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
+            ) : summaryQuery.isError ? (
+              <p className="mt-2 text-2xl font-semibold">—</p>
+            ) : (
+              <>
+                <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
+                  {used.toLocaleString('en-US')}
+                  <span className="text-base font-normal text-muted-foreground">
+                    {' '}
+                    / {quota.toLocaleString('en-US')} 次
+                  </span>
+                </p>
+                <div
+                  role="progressbar"
+                  aria-label="本月计算配额使用进度"
+                  aria-valuemin={0}
+                  aria-valuemax={quota}
+                  aria-valuenow={Math.min(used, quota)}
+                  className="mt-3 h-2 w-full overflow-hidden rounded-full bg-secondary"
+                >
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-all',
+                      tone === 'danger'
+                        ? 'bg-destructive'
+                        : tone === 'warning'
+                          ? 'bg-warning'
+                          : 'bg-primary',
+                    )}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  剩余 {Math.max(0, usage?.remaining ?? quota - used).toLocaleString('en-US')} 次
+                  {canReadSubscription ? (
+                    <Link
+                      to="/subscription"
+                      className="ml-2 inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                    >
+                      查看用量明细
+                      <ArrowRight className="h-3 w-3" aria-hidden />
+                    </Link>
+                  ) : null}
+                </p>
+              </>
+            )}
+          </CardContent>
+        </Card>
+
+        <Link
+          to="/plans?status=DRAFT"
+          className="group rounded-lg border border-border bg-card p-4 shadow-sm transition-colors hover:border-ring/60 hover:bg-secondary/30"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>草稿</span>
+            <FileEdit className="h-4 w-4 text-muted-foreground" aria-hidden />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
+            {summaryQuery.isLoading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
+            ) : summaryQuery.isError ? (
+              '—'
+            ) : (
+              draftCount.toLocaleString('en-US')
+            )}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">待完善的飞行计划</p>
+        </Link>
+
+        <Link
+          to="/plans?status=CALCULATED"
+          className="group rounded-lg border border-border bg-card p-4 shadow-sm transition-colors hover:border-ring/60 hover:bg-secondary/30"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>已计算</span>
+            <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">
+            {summaryQuery.isLoading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
+            ) : summaryQuery.isError ? (
+              '—'
+            ) : (
+              calculatedCount.toLocaleString('en-US')
+            )}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">已生成结果与版本快照</p>
+        </Link>
+      </div>
 
       <div className="w-full space-y-5">
         <Card className="w-full">
@@ -179,7 +245,7 @@ export function WorkspacePage(): JSX.Element {
             <CardTitle className="text-base">快捷操作</CardTitle>
             <CardDescription className="text-xs">常用入口</CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-3 p-5 pt-0 sm:grid-cols-2 xl:grid-cols-4">
+          <CardContent className="grid gap-3 p-5 pt-0 sm:grid-cols-2 xl:grid-cols-3">
             {canCreatePlan ? (
               <Link
                 to="/plans/new"
@@ -242,7 +308,41 @@ export function WorkspacePage(): JSX.Element {
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">基础数据</span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    AIRAC 周期、机场、机型与燃油政策
+                    AIRAC 周期、机场、航路与机型政策
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+            ) : null}
+            {canReadTeam ? (
+              <Link
+                to="/team"
+                className="flex items-center gap-3 rounded-md border border-border px-3 py-3 text-sm transition-colors hover:bg-secondary/50"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
+                  <Users className="h-4 w-4" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">团队与权限</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    添加成员、调整角色与启停账号
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+            ) : null}
+            {canReadSubscription ? (
+              <Link
+                to="/subscription"
+                className="flex items-center gap-3 rounded-md border border-border px-3 py-3 text-sm transition-colors hover:bg-secondary/50"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
+                  <CreditCard className="h-4 w-4" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">订阅与用量</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    查看套餐、周期与配额扣减记录
                   </span>
                 </span>
                 <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -257,42 +357,43 @@ export function WorkspacePage(): JSX.Element {
               <CardTitle className="text-base">最近计划</CardTitle>
               <CardDescription className="mt-1 text-xs">最近创建的 5 条飞行计划</CardDescription>
             </div>
-            {canReadPlans ? (
-              <Link
-                to="/plans"
-                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                查看全部
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-              </Link>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {summaryQuery.isFetching && !summaryQuery.isLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden />
+              ) : null}
+              {canReadPlans ? (
+                <Link
+                  to="/plans"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  查看全部
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              ) : null}
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {!canReadPlans ? (
               <div className="px-5 pb-5 text-sm text-muted-foreground">
                 当前账号无飞行计划查看权限，请联系租户管理员分配角色。
               </div>
-            ) : overviewQuery.isLoading ? (
+            ) : summaryQuery.isLoading ? (
               <div className="space-y-2 px-5 pb-5">
                 {Array.from({ length: 4 }).map((_, index) => (
                   <div key={index} className="h-11 animate-pulse rounded-md bg-secondary/60" />
                 ))}
               </div>
-            ) : overviewQuery.isError ? (
+            ) : summaryQuery.isError ? (
               <div className="flex flex-col items-start gap-3 px-5 pb-5">
                 <p className="text-sm text-destructive">
-                  {resolveApiError(overviewQuery.error, '加载工作台数据失败')}
+                  {resolveApiError(summaryQuery.error, '加载工作台数据失败')}
                 </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void overviewQuery.refetch()}
-                >
+                <Button variant="outline" size="sm" onClick={() => void summaryQuery.refetch()}>
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden />
                   重试
                 </Button>
               </div>
-            ) : overview && overview.recent.length > 0 ? (
+            ) : recentPlans.length > 0 ? (
               <div className="w-full overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
@@ -306,7 +407,7 @@ export function WorkspacePage(): JSX.Element {
                     </tr>
                   </thead>
                   <tbody>
-                    {overview.recent.map((plan) => (
+                    {recentPlans.map((plan) => (
                       <tr key={plan.id} className="border-t border-border/70 hover:bg-secondary/20">
                         <td className="whitespace-nowrap px-5 py-3">
                           <Link
@@ -371,4 +472,8 @@ export function WorkspacePage(): JSX.Element {
       </div>
     </div>
   );
+}
+
+function warningOrDanger(tone: 'normal' | 'warning' | 'danger'): boolean {
+  return tone === 'warning' || tone === 'danger';
 }
