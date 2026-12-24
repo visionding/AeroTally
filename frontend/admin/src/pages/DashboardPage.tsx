@@ -1,35 +1,13 @@
-import { useNavigate } from 'react-router-dom';
-import { Banner, Button, Card, Layout, Typography } from '@douyinfe/semi-ui';
-import { useAuthStore, signOut } from '@/app/auth';
+import { Banner, Card, Layout, Typography } from '@douyinfe/semi-ui';
+import { AdminHeader } from '@/components/AdminHeader';
 
-const { Header, Content } = Layout;
+const { Content } = Layout;
 const { Title, Text } = Typography;
 
 export function DashboardPage(): JSX.Element {
-  const navigate = useNavigate();
-  const me = useAuthStore((state) => state.me);
-
-  const handleLogout = async () => {
-    await signOut();
-    navigate('/login', { replace: true });
-  };
-
   return (
     <Layout>
-      <Header className="dashboard-header">
-        <div className="dashboard-header-left">
-          <span className="auth-brand-mark" style={{ width: 28, height: 28, fontSize: 13 }}>
-            A
-          </span>
-          航筹 AeroTally · 系统管理后台
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Text>{me?.user.displayName ?? me?.user.email}</Text>
-          <Button theme="borderless" onClick={() => void handleLogout()}>
-            退出登录
-          </Button>
-        </div>
-      </Header>
+      <AdminHeader active="dashboard" />
       <Content className="dashboard-content">
         <Banner
           className="demo-notice"
@@ -42,7 +20,7 @@ export function DashboardPage(): JSX.Element {
             M1 骨架已就绪
           </Title>
           <Text type="tertiary">
-            登录、会话恢复与权限上下文已打通；租户、订阅套餐、用户、监控与审计页面将按功能设计逐步实现。
+            登录、会话恢复与权限上下文已打通；租户、订阅套餐、用户、监控与审计页面将按功能设计逐步实现。审计日志检索与 CSV 导出已可从顶部导航进入。
           </Text>
         </Card>
       </Content>
