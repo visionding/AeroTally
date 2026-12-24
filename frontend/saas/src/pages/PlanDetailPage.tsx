@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   Fuel,
+  GitCompareArrows,
   History,
   Loader2,
   Pencil,
@@ -42,10 +43,12 @@ import { RouteMapCard } from '@/components/plans/RouteMapCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Select } from '@/components/ui/select';
 import { extractApiError, resolveApiError } from '@/lib/api-error';
 import { formatKg, formatNm, formatUtc } from '@/lib/format';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
 import { usePermission } from '@/lib/permissions';
+import { buildCompareHref } from '@/pages/compare-params';
 import { cn } from '@/lib/utils';
 
 type DetailTab = 'legs' | 'fuel' | 'weather' | 'versions';
@@ -143,6 +146,8 @@ export function PlanDetailPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = parseTab(searchParams.get('tab'));
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [compareLeft, setCompareLeft] = useState<number | null>(null);
+  const [compareRight, setCompareRight] = useState<number | null>(null);
   const [selectedLegSeq, setSelectedLegSeq] = useState<number | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
@@ -177,6 +182,24 @@ export function PlanDetailPage(): JSX.Element {
     enabled: Boolean(id) && tab === 'versions',
   });
   const versions = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
+  const sortedVersions = useMemo(
+    () => [...versions].sort((a, b) => b.version - a.version),
+    [versions],
+  );
+
+  useEffect(() => {
+    if (tab !== 'versions' || sortedVersions.length === 0) return;
+    setCompareLeft((prev) =>
+      prev != null && sortedVersions.some((item) => item.version === prev)
+        ? prev
+        : sortedVersions[0].version,
+    );
+    setCompareRight((prev) =>
+      prev != null && sortedVersions.some((item) => item.version === prev)
+        ? prev
+        : (sortedVersions[1]?.version ?? sortedVersions[0].version),
+    );
+  }, [tab, sortedVersions]);
 
   useEffect(() => {
     if (tab !== 'versions' || selectedVersion !== null || versions.length === 0) return;
@@ -611,6 +634,82 @@ export function PlanDetailPage(): JSX.Element {
                   </p>
                 </div>
               ) : (
+                <>
+                {sortedVersions.length >= 2 ? (
+                  <Card className="w-full">
+                    <CardContent className="flex flex-wrap items-end gap-3 p-4">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <GitCompareArrows className="h-4 w-4 text-muted-foreground" aria-hidden />
+                        版本对比
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="compare-version-left"
+                          className="text-[11px] font-medium text-muted-foreground"
+                        >
+                          版本 A（基准）
+                        </label>
+                        <Select
+                          id="compare-version-left"
+                          className="h-9 w-[130px] text-xs"
+                          value={compareLeft ?? ''}
+                          onChange={(event) => setCompareLeft(Number.parseInt(event.target.value, 10))}
+                        >
+                          {sortedVersions.map((item) => (
+                            <option key={item.version} value={item.version}>
+                              v{item.version}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="compare-version-right"
+                          className="text-[11px] font-medium text-muted-foreground"
+                        >
+                          版本 B（对比）
+                        </label>
+                        <Select
+                          id="compare-version-right"
+                          className="h-9 w-[130px] text-xs"
+                          value={compareRight ?? ''}
+                          onChange={(event) => setCompareRight(Number.parseInt(event.target.value, 10))}
+                        >
+                          {sortedVersions.map((item) => (
+                            <option key={item.version} value={item.version}>
+                              v{item.version}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <Button
+                        type="button"
+                        className="h-9"
+                        disabled={compareLeft == null || compareRight == null || compareLeft === compareRight}
+                        title={
+                          compareLeft === compareRight
+                            ? '请选择两个不同的版本进行对比'
+                            : '对比所选两个版本'
+                        }
+                        onClick={() => {
+                          if (compareLeft == null || compareRight == null) return;
+                          navigate(
+                            buildCompareHref(
+                              { planId: id as string, version: compareLeft },
+                              { planId: id as string, version: compareRight },
+                            ),
+                          );
+                        }}
+                      >
+                        <GitCompareArrows className="h-4 w-4" aria-hidden />
+                        对比所选版本
+                      </Button>
+                      {compareLeft === compareRight ? (
+                        <p className="text-[11px] text-muted-foreground">请选择两个不同的版本。</p>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+                ) : null}
                 <div className="grid w-full gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
                   <div className="space-y-2">
                     {versions.map((version) => {
@@ -746,6 +845,7 @@ export function PlanDetailPage(): JSX.Element {
                     )}
                   </div>
                 </div>
+                </>
               )}
             </div>
           ) : null}

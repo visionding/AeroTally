@@ -2,6 +2,8 @@ import { useEffect, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
+import { ComparePage } from '@/pages/ComparePage';
+import { DeveloperPage } from '@/pages/DeveloperPage';
 import { FleetPage } from '@/pages/FleetPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NavdataPage } from '@/pages/NavdataPage';
@@ -103,6 +105,14 @@ export function App(): JSX.Element {
           }
         />
         <Route
+          path="/plans/compare"
+          element={
+            <PermissionRoute permission="flightplan:read">
+              <ComparePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
           path="/plans/:id"
           element={
             <PermissionRoute permission="flightplan:read">
@@ -147,6 +157,14 @@ export function App(): JSX.Element {
           element={
             <PermissionRoute permission="subscription:read">
               <SubscriptionPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/developer"
+          element={
+            <PermissionRoute permission="developer:manage">
+              <DeveloperPage />
             </PermissionRoute>
           }
         />
