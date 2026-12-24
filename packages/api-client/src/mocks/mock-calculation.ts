@@ -6,11 +6,14 @@ import type {
 import type {
   AlternateResult,
   CalculationResultView,
+  EtopsAlternate,
+  EtopsResult,
   FlightPlanInput,
   FuelBreakdown,
   LegResult,
   Notam,
   StationWeather,
+  TrajectoryPoint,
   Warning,
   WeatherBriefing,
   WeightResult,
@@ -138,6 +141,13 @@ export function validatePlanInput(input: FlightPlanInput): MockValidationIssue[]
     } else if (alternate === origin || alternate === destination) {
       issues.push({ field: 'alternateIcao', message: '备降机场不能与起降机场相同' });
     }
+  }
+  const etopsMinutes = input.etopsMinutes ?? 0;
+  if (
+    !Number.isInteger(etopsMinutes) ||
+    (etopsMinutes !== 0 && (etopsMinutes < 60 || etopsMinutes > 370))
+  ) {
+    issues.push({ field: 'etopsMinutes', message: 'ETOPS 改航时间须为 0（关闭）或 60–370 分钟' });
   }
 
   if (input.routeMode === 'AIRWAY') {
@@ -319,6 +329,160 @@ function longestRunway(airport: AirportDetail): { designator: string; lengthM: n
   );
 }
 
+function buildMockEtops(
+  input: FlightPlanInput,
+  aircraft: AircraftType,
+  points: RoutePoint[],
+  legs: LegResult[],
+  warnings: Warning[],
+): EtopsResult {
+  const diversionSpeedKt = round(aircraft.tasKt * 0.85, 1);
+  const ruleTimeMin = input.etopsMinutes ?? 0;
+  if (ruleTimeMin === 0) {
+    return {
+      enabled: false,
+      ruleTimeMin: 0,
+      diversionSpeedKt,
+      radiusNm: 0,
+      maxDiversionDistanceNm: null,
+      maxDiversionTimeMin: null,
+      withinLimit: true,
+      suitableAirportCount: 0,
+      criticalPoint: null,
+      alternates: [],
+    };
+  }
+  const radiusRaw = (diversionSpeedKt * ruleTimeMin) / 60;
+  const suitable = MOCK_AIRPORTS.filter((airport) => {
+    const runway = longestRunway(airport);
+    return runway != null && runway.lengthM >= aircraft.runwayLenM;
+  }).sort((a, b) => a.icao.localeCompare(b.icao));
+  if (suitable.length === 0) {
+    warnings.push({
+      code: 'ETOPS_LIMIT_EXCEEDED',
+      message: 'ETOPS 评估失败：无满足跑道要求的备降机场',
+      severity: 'ERROR',
+    });
+    return {
+      enabled: true,
+      ruleTimeMin,
+      diversionSpeedKt,
+      radiusNm: round(radiusRaw, 1),
+      maxDiversionDistanceNm: null,
+      maxDiversionTimeMin: null,
+      withinLimit: false,
+      suitableAirportCount: 0,
+      criticalPoint: null,
+      alternates: [],
+    };
+  }
+
+  const minDistanceByAirport = new Map<string, number>();
+  let maxNearestDistance: number | null = null;
+  let critical: {
+    lat: number;
+    lon: number;
+    elapsedMin: number;
+    icao: string;
+    distanceNm: number;
+  } | null = null;
+  let elapsedBeforeLeg = 0;
+  for (let index = 0; index < legs.length; index += 1) {
+    const from = points[index];
+    const to = points[index + 1];
+    const leg = legs[index];
+    const geometryDistance = gcdNm(from, to);
+    const steps = Math.max(1, Math.ceil(geometryDistance / 50));
+    const start = index === 0 ? 0 : 1;
+    for (let s = start; s <= steps; s += 1) {
+      const fraction = s / steps;
+      const sample = {
+        lat: from.lat + (to.lat - from.lat) * fraction,
+        lon: from.lon + (to.lon - from.lon) * fraction,
+      };
+      const sampleElapsed = elapsedBeforeLeg + leg.timeMin * fraction;
+      let nearestIcao = '';
+      let nearestDistance = Number.POSITIVE_INFINITY;
+      for (const airport of suitable) {
+        const distance = gcdNm(sample, airport);
+        if (
+          distance < nearestDistance ||
+          (distance === nearestDistance && airport.icao < nearestIcao)
+        ) {
+          nearestIcao = airport.icao;
+          nearestDistance = distance;
+        }
+        const previous = minDistanceByAirport.get(airport.icao);
+        if (previous == null || distance < previous) {
+          minDistanceByAirport.set(airport.icao, distance);
+        }
+      }
+      if (maxNearestDistance == null || nearestDistance > maxNearestDistance) {
+        maxNearestDistance = nearestDistance;
+        critical = {
+          lat: sample.lat,
+          lon: sample.lon,
+          elapsedMin: sampleElapsed,
+          icao: nearestIcao,
+          distanceNm: nearestDistance,
+        };
+      }
+    }
+    elapsedBeforeLeg += leg.timeMin;
+  }
+
+  const maxDistance = maxNearestDistance ?? 0;
+  const maxDiversionTimeMin = round((maxDistance / diversionSpeedKt) * 60, 1);
+  const withinLimit = maxDistance <= radiusRaw;
+  if (!withinLimit) {
+    warnings.push({
+      code: 'ETOPS_LIMIT_EXCEEDED',
+      message: `ETOPS 改航时间超限：最大改航时间 ${maxDiversionTimeMin.toFixed(1)} 分钟，超过限制 ${ruleTimeMin} 分钟`,
+      severity: 'ERROR',
+    });
+  }
+
+  const alternates: EtopsAlternate[] = suitable
+    .map((airport) => ({
+      airport,
+      distanceNm: minDistanceByAirport.get(airport.icao) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        a.distanceNm - b.distanceNm || a.airport.icao.localeCompare(b.airport.icao),
+    )
+    .slice(0, 5)
+    .map(({ airport, distanceNm }) => ({
+      icao: airport.icao,
+      name: airport.name,
+      distanceToRouteNm: round(distanceNm, 1),
+      runwayLengthM: longestRunway(airport)?.lengthM ?? 0,
+      weatherOk: hashString(`${airport.icao}-${input.destination}`) % 5 !== 0,
+    }));
+
+  return {
+    enabled: true,
+    ruleTimeMin,
+    diversionSpeedKt,
+    radiusNm: round(radiusRaw, 1),
+    maxDiversionDistanceNm: round(maxDistance, 1),
+    maxDiversionTimeMin,
+    withinLimit,
+    suitableAirportCount: suitable.length,
+    criticalPoint: critical
+      ? {
+          lat: round(critical.lat, 4),
+          lon: round(critical.lon, 4),
+          elapsedMin: round(critical.elapsedMin, 1),
+          nearestIcao: critical.icao,
+          nearestDistanceNm: round(critical.distanceNm, 1),
+          nearestTimeMin: round((critical.distanceNm / diversionSpeedKt) * 60, 1),
+        }
+      : null,
+    alternates,
+  };
+}
+
 export interface MockCalculationOptions {
   version?: number | null;
   calculatedAt?: string;
@@ -373,6 +537,39 @@ export function buildMockCalculation(
   const totalDistanceNm = legs.reduce((sum, leg) => sum + leg.distanceNm, 0);
   const totalFlightTimeMin = legs.reduce((sum, leg) => sum + leg.timeMin, 0);
   const tripFuelKg = legs.reduce((sum, leg) => sum + leg.fuelKg, 0);
+
+  const etdMs = Date.parse(input.etdUtc);
+  const trajectory: TrajectoryPoint[] = [];
+  let cumulativeMin = 0;
+  const validEtdMs = Number.isNaN(etdMs) ? 0 : etdMs;
+  trajectory.push({
+    seq: 1,
+    ident: points[0].ident,
+    lat: round(points[0].lat, 4),
+    lon: round(points[0].lon, 4),
+    timeUtc: new Date(validEtdMs).toISOString(),
+    elapsedMin: 0,
+    altitudeFt: 0,
+    phase: 'ORIGIN',
+  });
+  legs.forEach((leg, index) => {
+    cumulativeMin += leg.timeMin;
+    const point = points[index + 1];
+    const last = index === legs.length - 1;
+    trajectory.push({
+      seq: index + 2,
+      ident: point.ident,
+      lat: round(point.lat, 4),
+      lon: round(point.lon, 4),
+      timeUtc: new Date(validEtdMs + Math.round(cumulativeMin * 60) * 1000).toISOString(),
+      elapsedMin: round(cumulativeMin, 1),
+      altitudeFt: last ? 0 : input.cruiseAltitudeFt,
+      phase: last ? 'DESTINATION' : 'ENROUTE',
+    });
+  });
+
+  const etopsWarnings: Warning[] = [];
+  const etops = buildMockEtops(input, aircraft, points, legs, etopsWarnings);
 
   const radiusNm = input.alternateRadiusNm ?? 200;
   const candidates = MOCK_AIRPORTS.filter(
@@ -472,6 +669,7 @@ export function buildMockCalculation(
       message: '演示数据，不作为实际飞行或签派依据。',
       severity: 'INFO',
     },
+    ...etopsWarnings,
   ];
   if (failedLimit) {
     warnings.push({
@@ -517,6 +715,8 @@ export function buildMockCalculation(
     fuel,
     weight,
     legs,
+    trajectory,
+    etops,
     alternates,
     weather,
     warnings,
