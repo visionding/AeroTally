@@ -12,9 +12,10 @@ CREATE TABLE sync_run (
     fetched     INTEGER      NOT NULL DEFAULT 0,
     upserted    INTEGER      NOT NULL DEFAULT 0,
     failed      INTEGER      NOT NULL DEFAULT 0,
-    error_msg   VARCHAR(500),
+    error_code  VARCHAR(64),
     created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_sync_run_started ON sync_run (started_at, id);
 CREATE INDEX idx_sync_run_dataset_status_finished ON sync_run (dataset, status, finished_at);
+CREATE INDEX idx_sync_run_dataset_status_id ON sync_run (dataset, status, id);

@@ -147,7 +147,7 @@ class AeroInfoApiTest {
         mockMvc.perform(get("/api/v1/weather/taf/ZSPD")).andExpect(status().isOk());
         jdbc.update("""
                 INSERT INTO sync_run (public_id, provider, dataset, started_at, finished_at, duration_ms,
-                                      status, fetched, upserted, failed, error_msg)
+                                      status, fetched, upserted, failed, error_code)
                 VALUES ('sr_999', 'FAA_NOTAM', 'NOTAM', TIMESTAMP WITH TIME ZONE '2099-01-01 00:00:00+00',
                         TIMESTAMP WITH TIME ZONE '2099-01-01 00:00:01+00', 12, 'FAILED', 0, 0, 1, 'upstream timeout')
                 """);

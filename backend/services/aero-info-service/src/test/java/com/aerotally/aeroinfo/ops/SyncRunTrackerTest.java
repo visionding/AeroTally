@@ -4,10 +4,16 @@ import com.aerotally.aeroinfo.generated.model.OpsSyncRun;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -67,9 +73,9 @@ class SyncRunTrackerTest {
         assertThat(runs.get(2).getFetched()).isEqualTo(3);
         assertThat(runs.get(2).getLastSuccessAt()).isNotNull();
 
-        String errorMsg = jdbc.queryForObject(
-                "SELECT error_msg FROM sync_run WHERE status = 'FAILED'", String.class);
-        assertThat(errorMsg).isEqualTo("upstream timeout");
+        String errorCode = jdbc.queryForObject(
+                "SELECT error_code FROM sync_run WHERE status = 'FAILED'", String.class);
+        assertThat(errorCode).isEqualTo("PROVIDER_ERROR");
 
         assertThat(reader.recent(1)).hasSize(1);
         assertThat(reader.recent(0)).isEmpty();
@@ -77,19 +83,52 @@ class SyncRunTrackerTest {
     }
 
     @Test
-    void truncatesLongErrorMessagesAndDefaultsBlankProvider() {
+    void persistsOnlyStableErrorCodesAndDefaultsBlankProvider() {
         SyncRunTracker tracker = new SyncRunTracker(jdbc);
-        String longMessage = "x".repeat(700);
+        String longMessage = "secret-token=abc123 " + "x".repeat(700);
         assertThatThrownBy(() -> tracker.track("WEATHER", " ", () -> {
             throw new IllegalStateException(longMessage);
         }, value -> 0)).isInstanceOf(IllegalStateException.class);
 
         String stored = jdbc.queryForObject(
-                "SELECT error_msg FROM sync_run WHERE status = 'FAILED'", String.class);
-        assertThat(stored).hasSize(500);
+                "SELECT error_code FROM sync_run WHERE status = 'FAILED'", String.class);
+        assertThat(stored).isEqualTo("PROVIDER_ERROR");
 
         OpsSyncRun run = tracker.recent(1).get(0);
         assertThat(run.getProvider()).isEqualTo("UNKNOWN");
         assertThat(run.getLastSuccessAt()).isNull();
+    }
+
+    @Test
+    void mapsUpstreamExceptionsToStableCodes() {
+        assertThat(SyncRunTracker.errorCode(
+                new ResourceAccessException("io", new SocketTimeoutException("read timed out"))))
+                .isEqualTo("UPSTREAM_TIMEOUT");
+        assertThat(SyncRunTracker.errorCode(new ResourceAccessException("io")))
+                .isEqualTo("UPSTREAM_IO");
+        assertThat(SyncRunTracker.errorCode(HttpServerErrorException.create(
+                HttpStatus.SERVICE_UNAVAILABLE, "Unavailable", HttpHeaders.EMPTY, new byte[0], null)))
+                .isEqualTo("UPSTREAM_HTTP_503");
+        assertThat(SyncRunTracker.errorCode(new IllegalStateException("secret")))
+                .isEqualTo("PROVIDER_ERROR");
+    }
+
+    @Test
+    void prunesRowsOlderThanRetentionAndBeyondMaxRows() {
+        SyncRunTracker tracker = new SyncRunTracker(jdbc, Duration.ofDays(30), 3);
+
+        tracker.recordSuccess("WEATHER", "MOCK", Instant.now().minus(Duration.ofDays(40)), 5, 1);
+        assertThat(tracker.recent(10)).isEmpty();
+
+        for (int index = 0; index < 5; index += 1) {
+            tracker.recordSuccess("NOTAM", "MOCK", Instant.now().minusSeconds(10 - index), 5, 1);
+        }
+
+        List<OpsSyncRun> runs = tracker.recent(10);
+        assertThat(runs).hasSize(3);
+        assertThat(runs).allSatisfy(run -> {
+            assertThat(run.getDataset()).isEqualTo(OpsSyncRun.DatasetEnum.NOTAM);
+            assertThat(run.getFetched()).isEqualTo(1);
+        });
     }
 }

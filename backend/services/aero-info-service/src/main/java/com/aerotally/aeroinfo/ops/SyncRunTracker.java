@@ -1,18 +1,23 @@
 package com.aerotally.aeroinfo.ops;
 
 import com.aerotally.aeroinfo.generated.model.OpsSyncRun;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
+import java.net.SocketTimeoutException;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,14 +27,18 @@ import java.util.function.ToIntFunction;
 /**
  * Persistent ledger of provider pulls for the monitor BFF. Providers are request-driven in the
  * current architecture, so each pull is one {@code sync_run} row; history survives restarts.
+ * Retention is bounded in code (90 days and 10,000 newest rows) and only stable error categories
+ * are persisted, never raw upstream exception messages.
  */
 @Component
 public class SyncRunTracker {
 
-    private static final int MAX_ERROR_LENGTH = 500;
+    static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
+    static final int DEFAULT_MAX_ROWS = 10_000;
+
     private static final String INSERT_SQL = """
             INSERT INTO sync_run (public_id, provider, dataset, started_at, finished_at, duration_ms,
-                                  status, fetched, upserted, failed, error_msg)
+                                  status, fetched, upserted, failed, error_code)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
     private static final String SELECT_RECENT_SQL = """
@@ -41,11 +50,28 @@ public class SyncRunTracker {
             ORDER BY r.started_at DESC, r.id DESC
             LIMIT ?
             """;
+    private static final String DELETE_EXPIRED_SQL = "DELETE FROM sync_run WHERE started_at < ?";
+    private static final String DELETE_EXCESS_SQL = """
+            DELETE FROM sync_run
+            WHERE id NOT IN (SELECT id FROM sync_run ORDER BY id DESC LIMIT ?)
+            """;
 
     private final JdbcTemplate jdbc;
+    private final Duration retention;
+    private final int maxRows;
 
+    @Autowired
     public SyncRunTracker(JdbcTemplate jdbc) {
+        this(jdbc, DEFAULT_RETENTION, DEFAULT_MAX_ROWS);
+    }
+
+    SyncRunTracker(JdbcTemplate jdbc, Duration retention, int maxRows) {
+        if (maxRows < 1) {
+            throw new IllegalArgumentException("maxRows must be >= 1");
+        }
         this.jdbc = jdbc;
+        this.retention = retention;
+        this.maxRows = maxRows;
     }
 
     public <T> T track(String dataset, String provider, Supplier<T> call, ToIntFunction<T> fetchedCount) {
@@ -56,7 +82,7 @@ public class SyncRunTracker {
             record(dataset, provider, "SUCCESS", startedAt, elapsedMs(startedNanos), fetchedCount.applyAsInt(result), 0, null);
             return result;
         } catch (RuntimeException ex) {
-            record(dataset, provider, "FAILED", startedAt, elapsedMs(startedNanos), 0, 1, ex.getMessage());
+            record(dataset, provider, "FAILED", startedAt, elapsedMs(startedNanos), 0, 1, errorCode(ex));
             throw ex;
         }
     }
@@ -66,14 +92,20 @@ public class SyncRunTracker {
     }
 
     public void recordFailure(String dataset, String provider, Instant startedAt, long durationMs, int failed) {
-        record(dataset, provider, "FAILED", startedAt, durationMs, 0, failed, null);
+        record(dataset, provider, "FAILED", startedAt, durationMs, 0, failed, "UPSTREAM_ERROR");
+    }
+
+    public void recordFailure(String dataset, String provider, Instant startedAt, long durationMs,
+                              int failed, RuntimeException error) {
+        record(dataset, provider, "FAILED", startedAt, durationMs, 0, failed,
+                error == null ? "UPSTREAM_ERROR" : errorCode(error));
     }
 
     public List<OpsSyncRun> recent(int limit) {
         if (limit <= 0) {
             return List.of();
         }
-        List<OpsSyncRun> runs = jdbc.query(SELECT_RECENT_SQL, (rs, rowNum) -> {
+        return jdbc.query(SELECT_RECENT_SQL, (rs, rowNum) -> {
             OpsSyncRun run = new OpsSyncRun()
                     .id(rs.getString("public_id"))
                     .dataset(OpsSyncRun.DatasetEnum.fromValue(rs.getString("dataset")))
@@ -91,11 +123,28 @@ public class SyncRunTracker {
             }
             return run;
         }, limit);
-        return new ArrayList<>(runs);
+    }
+
+    static String errorCode(RuntimeException error) {
+        if (error instanceof RestClientResponseException response) {
+            return "UPSTREAM_HTTP_" + response.getStatusCode().value();
+        }
+        if (error instanceof ResourceAccessException access) {
+            for (Throwable cause = access; cause != null; cause = cause.getCause()) {
+                if (cause instanceof SocketTimeoutException) {
+                    return "UPSTREAM_TIMEOUT";
+                }
+            }
+            return "UPSTREAM_IO";
+        }
+        if (error instanceof RestClientException) {
+            return "UPSTREAM_ERROR";
+        }
+        return "PROVIDER_ERROR";
     }
 
     private void record(String dataset, String provider, String status, Instant startedAt,
-                        long durationMs, int fetched, int failed, String errorMsg) {
+                        long durationMs, int fetched, int failed, String errorCode) {
         Instant finishedAt = Instant.now();
         String datasetValue = OpsSyncRun.DatasetEnum.fromValue(dataset).getValue();
         String statusValue = OpsSyncRun.StatusEnum.fromValue(status).getValue();
@@ -115,7 +164,7 @@ public class SyncRunTracker {
             ps.setInt(8, fetched);
             ps.setInt(9, 0);
             ps.setInt(10, failed);
-            ps.setString(11, truncate(errorMsg));
+            ps.setString(11, errorCode);
             return ps;
         }, keyHolder);
         Number key = extractGeneratedId(keyHolder);
@@ -123,6 +172,12 @@ public class SyncRunTracker {
             throw new IllegalStateException("sync_run id was not generated");
         }
         jdbc.update("UPDATE sync_run SET public_id = ? WHERE id = ?", "sr_" + key.longValue(), key.longValue());
+        prune(finishedAt);
+    }
+
+    private void prune(Instant now) {
+        jdbc.update(DELETE_EXPIRED_SQL, Timestamp.from(now.minus(retention)));
+        jdbc.update(DELETE_EXCESS_SQL, maxRows);
     }
 
     private static Number extractGeneratedId(KeyHolder keyHolder) {
@@ -139,13 +194,6 @@ public class SyncRunTracker {
             return number;
         }
         return null;
-    }
-
-    private static String truncate(String value) {
-        if (value == null || value.length() <= MAX_ERROR_LENGTH) {
-            return value;
-        }
-        return value.substring(0, MAX_ERROR_LENGTH);
     }
 
     private static long elapsedMs(long startedNanos) {
