@@ -72,6 +72,7 @@ class FlightplanInternalApiTest {
 
     @BeforeEach
     void cleanTestPlans() {
+        jdbcTemplate.update("DELETE FROM calc_job WHERE tenant_id = 1");
         jdbcTemplate.update("DELETE FROM calc_failure WHERE tenant_id = 1");
         jdbcTemplate.update("DELETE FROM flight_plan_snapshot WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
         jdbcTemplate.update("DELETE FROM flight_plan_idempotency WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
@@ -130,6 +131,16 @@ class FlightplanInternalApiTest {
                     (tenant_id, plan_id, plan_no, error_code, message, trace_id, occurred_at)
                 VALUES (1, ?, 'FP-OPS-01', 'VALIDATION_ERROR', 'boom', 'trace-1', ?)
                 """, planId, base.plusMinutes(6));
+        jdbcTemplate.update("""
+                INSERT INTO calc_job
+                    (public_id, tenant_id, status, request_json, requested_by, created_at)
+                VALUES ('cj_ops_q', 1, 'QUEUED', '{}', 2, ?)
+                """, base.plusMinutes(7));
+        jdbcTemplate.update("""
+                INSERT INTO calc_job
+                    (public_id, tenant_id, status, request_json, requested_by, created_at, started_at)
+                VALUES ('cj_ops_r', 1, 'RUNNING', '{}', 2, ?, ?)
+                """, base.plusMinutes(8), base.plusMinutes(8));
 
         mockMvc.perform(get("/internal/v1/ops/calc-stats")
                         .param("from", base.minusHours(1).toString())
@@ -137,6 +148,8 @@ class FlightplanInternalApiTest {
                         .with(tenantJwt(1)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.queued").value(1))
+                .andExpect(jsonPath("$.data.running").value(1))
                 .andExpect(jsonPath("$.data.succeeded").value(5))
                 .andExpect(jsonPath("$.data.failed").value(1))
                 .andExpect(jsonPath("$.data.failureRate").value(0.1667))

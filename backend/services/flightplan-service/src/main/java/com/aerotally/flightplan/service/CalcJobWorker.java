@@ -3,7 +3,9 @@ package com.aerotally.flightplan.service;
 import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.id.PublicId;
+import com.aerotally.flightplan.domain.entity.CalcFailureEntity;
 import com.aerotally.flightplan.domain.entity.CalcJobEntity;
+import com.aerotally.flightplan.domain.mapper.CalcFailureMapper;
 import com.aerotally.flightplan.domain.mapper.CalcJobMapper;
 import com.aerotally.flightplan.generated.model.FlightPlanDetail;
 import com.aerotally.flightplan.generated.model.FlightPlanInput;
@@ -27,11 +29,14 @@ public class CalcJobWorker {
     private static final String PLAN_ID_PREFIX = "fp";
 
     private final CalcJobMapper calcJobMapper;
+    private final CalcFailureMapper calcFailureMapper;
     private final FlightPlanService flightPlanService;
     private final ObjectMapper objectMapper;
 
-    public CalcJobWorker(CalcJobMapper calcJobMapper, FlightPlanService flightPlanService, ObjectMapper objectMapper) {
+    public CalcJobWorker(CalcJobMapper calcJobMapper, CalcFailureMapper calcFailureMapper,
+                         FlightPlanService flightPlanService, ObjectMapper objectMapper) {
         this.calcJobMapper = calcJobMapper;
+        this.calcFailureMapper = calcFailureMapper;
         this.flightPlanService = flightPlanService;
         this.objectMapper = objectMapper;
     }
@@ -70,12 +75,32 @@ public class CalcJobWorker {
             long planId = PublicId.decode(PLAN_ID_PREFIX, plan.getId());
             calcJobMapper.markSucceeded(id, planId, plan.getId(), Instant.now(), elapsedMs(startedNanos));
         } catch (ApiException ex) {
-            calcJobMapper.markFailed(id, ex.errorCode().code(), truncate(ex.getMessage()),
-                    Instant.now(), elapsedMs(startedNanos));
+            String message = truncate(ex.getMessage());
+            calcJobMapper.markFailed(id, ex.errorCode().code(), message, Instant.now(), elapsedMs(startedNanos));
+            recordFailure(job, ex.errorCode().code(), message);
         } catch (Exception ex) {
             log.warn("Calc job id={} failed unexpectedly: {}", jobId, ex.getClass().getSimpleName());
             calcJobMapper.markFailed(id, ErrorCode.INTERNAL_ERROR.code(), "服务内部错误",
                     Instant.now(), elapsedMs(startedNanos));
+            recordFailure(job, ErrorCode.INTERNAL_ERROR.code(), "服务内部错误");
+        }
+    }
+
+    /**
+     * Async job failures are recorded once here (not in the shared prepare path) so monitoring
+     * sees quota, persistence and unexpected failures alongside synchronous calculation failures.
+     */
+    private void recordFailure(CalcJobEntity job, String errorCode, String message) {
+        try {
+            CalcFailureEntity failure = new CalcFailureEntity();
+            failure.setTenantId(job.getTenantId());
+            failure.setErrorCode(errorCode);
+            failure.setMessage(message);
+            failure.setOccurredAt(Instant.now());
+            calcFailureMapper.insert(failure);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to record calc failure for job id={}: {}", job.getPublicId(),
+                    ex.getClass().getSimpleName());
         }
     }
 
