@@ -36,6 +36,12 @@ spring:
           uri: ${IAM_SERVICE_URI:http://localhost:8081}
           predicates:
             - Path=/.well-known/jwks.json
+        - id: api-docs
+          uri: ${IAM_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api-docs
+          filters:
+            - SetPath=/v3/api-docs
         - id: navdata
           uri: ${NAVDATA_SERVICE_URI:http://localhost:8082}
           predicates:
@@ -61,6 +67,8 @@ aerotally:
     revocation-check-enabled: ${AUTH_REVOCATION_CHECK:true}
   gateway:
     cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174}
+    iam-uri: ${IAM_SERVICE_URI:http://localhost:8081}
+    api-key-rate-limit-per-minute: ${API_KEY_RATE_LIMIT_PER_MINUTE:60}
 
 management:
   endpoints:
