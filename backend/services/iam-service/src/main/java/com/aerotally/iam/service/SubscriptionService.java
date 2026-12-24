@@ -3,11 +3,13 @@ package com.aerotally.iam.service;
 import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.error.FieldIssue;
+import com.aerotally.common.core.id.PublicId;
 import com.aerotally.common.security.auth.AuthUser;
 import com.aerotally.iam.domain.mapper.PlanRow;
 import com.aerotally.iam.domain.mapper.SubscriptionMapper;
 import com.aerotally.iam.domain.mapper.SubscriptionOrderMapper;
 import com.aerotally.iam.domain.mapper.SubscriptionOrderRow;
+import com.aerotally.iam.domain.mapper.SubscriptionPlanMapper;
 import com.aerotally.iam.domain.mapper.SubscriptionRow;
 import com.aerotally.iam.domain.mapper.UsageRow;
 import com.aerotally.iam.generated.model.CreateSubscriptionOrderRequest;
@@ -48,15 +50,18 @@ public class SubscriptionService {
 
     private final SubscriptionMapper subscriptionMapper;
     private final SubscriptionOrderMapper orderMapper;
+    private final SubscriptionPlanMapper planMapper;
     private final ObjectMapper objectMapper;
     private final AuditLogService auditLogService;
 
     public SubscriptionService(SubscriptionMapper subscriptionMapper,
                                SubscriptionOrderMapper orderMapper,
+                               SubscriptionPlanMapper planMapper,
                                ObjectMapper objectMapper,
                                AuditLogService auditLogService) {
         this.subscriptionMapper = subscriptionMapper;
         this.orderMapper = orderMapper;
+        this.planMapper = planMapper;
         this.objectMapper = objectMapper;
         this.auditLogService = auditLogService;
     }
@@ -117,6 +122,11 @@ public class SubscriptionService {
     }
 
     public List<SubscriptionPlan> listPlans(AuthUser actor) {
+        if (actor != null && actor.platformAdmin() && actor.hasPermission("tenant:manage")) {
+            return planMapper.findAllPlans().stream()
+                    .map(row -> toPlan(row))
+                    .toList();
+        }
         requireTenant(actor);
         return orderMapper.findActivePlans().stream().map(this::toPlan).toList();
     }
@@ -197,7 +207,8 @@ public class SubscriptionService {
     }
 
     private SubscriptionPlan toPlan(PlanRow row) {
-        return new SubscriptionPlan()
+        SubscriptionPlan plan = new SubscriptionPlan()
+                .id(PublicId.encode(PlatformAdminService.PLAN_ID_PREFIX, row.getId()))
                 .code(row.getCode())
                 .name(row.getName())
                 .priceCents(row.getPriceCents() == null ? 0 : row.getPriceCents())
@@ -205,6 +216,10 @@ public class SubscriptionService {
                 .features(parseFeatures(row.getFeatures()))
                 .status("ACTIVE".equals(row.getStatus())
                         ? SubscriptionPlan.StatusEnum.ACTIVE : SubscriptionPlan.StatusEnum.INACTIVE);
+        if (row.getDescription() != null) {
+            plan.description(row.getDescription());
+        }
+        return plan;
     }
 
     private static SubscriptionOrder toOrder(SubscriptionOrderRow row) {

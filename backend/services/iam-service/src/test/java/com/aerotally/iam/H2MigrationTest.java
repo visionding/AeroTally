@@ -21,7 +21,7 @@ class H2MigrationTest {
                 .locations("classpath:db/migration-h2")
                 .load();
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(10);
 
         try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement();
@@ -40,7 +40,7 @@ class H2MigrationTest {
                 .locations("classpath:db/migration-h2", "classpath:db/demo-migration-h2")
                 .load();
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(10);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(12);
 
         try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement()) {
@@ -65,6 +65,17 @@ class H2MigrationTest {
                     """)) {
                 assertThat(adminRolePermissions.next()).isTrue();
                 assertThat(adminRolePermissions.getInt(1)).isEqualTo(13);
+            }
+            try (ResultSet platformRolePermissions = statement.executeQuery("""
+                    SELECT COUNT(*)
+                    FROM role_permission rp
+                    JOIN role r ON r.id = rp.role_id
+                    WHERE r.code = 'PLATFORM_ADMIN' AND rp.permission_id IN (
+                        SELECT id FROM permission WHERE code = 'navdata:read'
+                    )
+                    """)) {
+                assertThat(platformRolePermissions.next()).isTrue();
+                assertThat(platformRolePermissions.getInt(1)).isEqualTo(1);
             }
         }
     }

@@ -12,7 +12,7 @@ public interface QuotaMapper {
     @Select("""
             SELECT ts.tenant_id AS tenant_id,
                    ts.used_calc_count AS used_calc_count,
-                   p.calc_quota AS calc_quota
+                   COALESCE(ts.quota_override, p.calc_quota) AS calc_quota
             FROM tenant_subscription ts
             JOIN subscription_plan p ON p.id = ts.plan_id
             WHERE ts.tenant_id = #{tenantId}
@@ -25,8 +25,9 @@ public interface QuotaMapper {
             SET used_calc_count = used_calc_count + #{units}
             WHERE ts.tenant_id = #{tenantId}
               AND ts.status = 'ACTIVE'
-              AND used_calc_count + #{units} <= (
-                  SELECT p.calc_quota FROM subscription_plan p WHERE p.id = ts.plan_id
+              AND used_calc_count + #{units} <= COALESCE(
+                  ts.quota_override,
+                  (SELECT p.calc_quota FROM subscription_plan p WHERE p.id = ts.plan_id)
               )
             """)
     int consumeIfAvailable(@Param("tenantId") long tenantId, @Param("units") int units);

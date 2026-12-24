@@ -5,6 +5,7 @@ public class PlanRow {
     private Long id;
     private String code;
     private String name;
+    private String description;
     private String features;
     private Integer calcQuota;
     private Integer priceCents;
@@ -32,6 +33,14 @@ public class PlanRow {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
     }
 
     public String getFeatures() {

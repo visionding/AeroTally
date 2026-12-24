@@ -61,6 +61,21 @@ aerotally:
     audience: ${JWT_AUDIENCE:at-api}
   clients:
     flightplan-base-url: ${FLIGHTPLAN_BASE_URL:http://localhost:8084}
+    navdata-base-url: ${NAVDATA_BASE_URL:http://localhost:8082}
+    aero-info-base-url: ${AERO_INFO_BASE_URL:http://localhost:8083}
+  monitor:
+    timeout: ${MONITOR_PROBE_TIMEOUT:500ms}
+    services:
+      - name: gateway-service
+        base-url: ${GATEWAY_BASE_URL:http://localhost:8080}
+      - name: iam-service
+        base-url: ${IAM_BASE_URL:http://localhost:8081}
+      - name: navdata-service
+        base-url: ${NAVDATA_BASE_URL:http://localhost:8082}
+      - name: aero-info-service
+        base-url: ${AERO_INFO_BASE_URL:http://localhost:8083}
+      - name: flightplan-service
+        base-url: ${FLIGHTPLAN_BASE_URL:http://localhost:8084}
   auth:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}

@@ -8,6 +8,7 @@ public class SubscriptionRow {
     private String planName;
     private String features;
     private Integer calcQuota;
+    private Integer quotaOverride;
     private String status;
     private OffsetDateTime startsAt;
     private OffsetDateTime endsAt;
@@ -43,6 +44,14 @@ public class SubscriptionRow {
 
     public void setCalcQuota(Integer calcQuota) {
         this.calcQuota = calcQuota;
+    }
+
+    public Integer getQuotaOverride() {
+        return quotaOverride;
+    }
+
+    public void setQuotaOverride(Integer quotaOverride) {
+        this.quotaOverride = quotaOverride;
     }
 
     public String getStatus() {
