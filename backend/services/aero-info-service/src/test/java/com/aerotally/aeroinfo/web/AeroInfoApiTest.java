@@ -1,11 +1,14 @@
 package com.aerotally.aeroinfo.web;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.containsString;
@@ -19,10 +22,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("memory")
 class AeroInfoApiTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void clearSyncRuns() {
+        jdbc.update("DELETE FROM sync_run");
+    }
 
     @Test
     void unauthenticatedWeatherRequestIsRejected() throws Exception {
@@ -114,6 +126,7 @@ class AeroInfoApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("OK"))
                 .andExpect(jsonPath("$.data.items", hasSize(2)))
+                .andExpect(jsonPath("$.data.items[0].id").value(org.hamcrest.Matchers.startsWith("sr_")))
                 .andExpect(jsonPath("$.data.items[0].dataset").value("NOTAM"))
                 .andExpect(jsonPath("$.data.items[0].provider").value("MOCK"))
                 .andExpect(jsonPath("$.data.items[0].status").value("SUCCESS"))
@@ -121,7 +134,30 @@ class AeroInfoApiTest {
                 .andExpect(jsonPath("$.data.items[0].upserted").value(0))
                 .andExpect(jsonPath("$.data.items[0].failed").value(0))
                 .andExpect(jsonPath("$.data.items[1].dataset").value("WEATHER"))
+                .andExpect(jsonPath("$.data.items[1].lastSuccessAt").exists())
                 .andExpect(jsonPath("$.data.generatedAt").exists());
+
+        Integer persisted = jdbc.queryForObject("SELECT COUNT(*) FROM sync_run", Integer.class);
+        org.assertj.core.api.Assertions.assertThat(persisted).isEqualTo(2);
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void syncRunsAreReadFromDatabaseAndHonorLimit() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/taf/ZSPD")).andExpect(status().isOk());
+        jdbc.update("""
+                INSERT INTO sync_run (public_id, provider, dataset, started_at, finished_at, duration_ms,
+                                      status, fetched, upserted, failed, error_msg)
+                VALUES ('sr_999', 'FAA_NOTAM', 'NOTAM', TIMESTAMP WITH TIME ZONE '2099-01-01 00:00:00+00',
+                        TIMESTAMP WITH TIME ZONE '2099-01-01 00:00:01+00', 12, 'FAILED', 0, 0, 1, 'upstream timeout')
+                """);
+
+        mockMvc.perform(get("/internal/v1/ops/sync-runs").param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].id").value("sr_999"))
+                .andExpect(jsonPath("$.data.items[0].provider").value("FAA_NOTAM"))
+                .andExpect(jsonPath("$.data.items[0].status").value("FAILED"));
     }
 
     @Test

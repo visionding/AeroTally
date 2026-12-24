@@ -1,0 +1,9 @@
+# Local memory profile: H2 in-memory database, no PostgreSQL required.
+spring:
+  datasource:
+    url: "jdbc:h2:mem:at_aero;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;DEFAULT_NULL_ORDERING=HIGH"
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    locations: classpath:db/migration-h2
