@@ -5,10 +5,24 @@ import { signOut, useAuthStore } from '@/app/auth';
 const { Header } = Layout;
 const { Text } = Typography;
 
-export function AdminHeader({ active }: { active: 'dashboard' | 'audit' }): JSX.Element {
+type AdminNavKey =
+  | 'dashboard'
+  | 'monitor'
+  | 'navdata'
+  | 'tenants'
+  | 'subscription-plans'
+  | 'users'
+  | 'audit';
+
+export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
   const navigate = useNavigate();
   const me = useAuthStore((state) => state.me);
   const canAudit = me?.permissions.includes('audit:read') ?? false;
+  const canManage = me?.permissions.includes('tenant:manage') ?? false;
+  const canMonitor = me?.permissions.includes('monitor:read') ?? false;
+  const canNavdata =
+    (me?.permissions.includes('navdata:read') ?? false) ||
+    (me?.permissions.includes('navdata:write') ?? false);
 
   const handleLogout = async () => {
     await signOut();
@@ -30,6 +44,49 @@ export function AdminHeader({ active }: { active: 'dashboard' | 'audit' }): JSX.
           >
             运营概览
           </Button>
+          {canMonitor ? (
+            <Button
+              theme={active === 'monitor' ? 'light' : 'borderless'}
+              size="small"
+              onClick={() => navigate('/monitor')}
+            >
+              运行监控
+            </Button>
+          ) : null}
+          {canNavdata ? (
+            <Button
+              theme={active === 'navdata' ? 'light' : 'borderless'}
+              size="small"
+              onClick={() => navigate('/navdata')}
+            >
+              航空数据
+            </Button>
+          ) : null}
+          {canManage ? (
+            <>
+              <Button
+                theme={active === 'tenants' ? 'light' : 'borderless'}
+                size="small"
+                onClick={() => navigate('/tenants')}
+              >
+                租户管理
+              </Button>
+              <Button
+                theme={active === 'subscription-plans' ? 'light' : 'borderless'}
+                size="small"
+                onClick={() => navigate('/subscription-plans')}
+              >
+                套餐与订阅
+              </Button>
+              <Button
+                theme={active === 'users' ? 'light' : 'borderless'}
+                size="small"
+                onClick={() => navigate('/users')}
+              >
+                平台用户
+              </Button>
+            </>
+          ) : null}
           {canAudit ? (
             <Button
               theme={active === 'audit' ? 'light' : 'borderless'}
