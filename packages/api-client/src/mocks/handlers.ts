@@ -10,6 +10,13 @@ import type {
   MeResult,
   MessageResult,
   Notification,
+  SsoProviderListResult,
+  SsoStartResult,
+  SubscriptionOrder,
+  SubscriptionOrderListResult,
+  SubscriptionOrderResult,
+  SubscriptionPlan,
+  SubscriptionPlanListResult,
   TeamInvitation,
   TeamInvitationRoleCode,
   TeamInvitationStatus,
@@ -403,6 +410,7 @@ const TENANT_ROLES = [
       'flightplan:read',
       'flightplan:update',
       'navdata:read',
+      'subscription:manage',
       'subscription:read',
       'team:manage',
       'team:read',
@@ -774,6 +782,75 @@ const mockSubscriptions: Record<string, MockSubscriptionState> = {
     features: { fleet: true, baselineData: true },
   },
 };
+
+const mockSubscriptionPlans: SubscriptionPlan[] = [
+  {
+    code: 'starter',
+    name: '入门版',
+    priceCents: 0,
+    calcQuotaMonthly: 100,
+    features: { fleet: true, baselineData: true },
+    status: 'ACTIVE',
+  },
+  {
+    code: 'pro',
+    name: '专业版',
+    priceCents: 29900,
+    calcQuotaMonthly: 1000,
+    features: { fleet: true, baselineData: true, apiKeys: true },
+    status: 'ACTIVE',
+  },
+  {
+    code: 'enterprise',
+    name: '企业版',
+    priceCents: 99900,
+    calcQuotaMonthly: 10000,
+    features: {
+      fleet: true,
+      baselineData: true,
+      apiKeys: true,
+      webhooks: true,
+      auditLog: true,
+      prioritySupport: true,
+    },
+    status: 'ACTIVE',
+  },
+];
+
+interface MockSubscriptionOrderState {
+  orderNo: string;
+  tenantCode: string;
+  planCode: string;
+  planName: string;
+  amountCents: number;
+  currency: string;
+  status: SubscriptionOrder['status'];
+  paymentProvider: 'DEMO';
+  createdAt: string;
+  paidAt: string | null;
+}
+
+const mockSubscriptionOrders: MockSubscriptionOrderState[] = [];
+
+function toMockSubscriptionOrder(order: MockSubscriptionOrderState): SubscriptionOrder {
+  return {
+    orderNo: order.orderNo,
+    planCode: order.planCode,
+    planName: order.planName,
+    amountCents: order.amountCents,
+    currency: order.currency,
+    status: order.status,
+    paymentProvider: order.paymentProvider,
+    createdAt: order.createdAt,
+    ...(order.paidAt ? { paidAt: order.paidAt } : {}),
+  };
+}
+
+function nextMockOrderNo(): string {
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  const suffix = Math.random().toString(16).slice(2, 8).padEnd(6, '0').toUpperCase();
+  return `ORD-${stamp}-${suffix}`;
+}
 
 function toMockTeamMember(member: MockTeamMember) {
   return {
@@ -1464,6 +1541,37 @@ export const handlers = [
     return HttpResponse.json<MessageResult>(ok({ message: '已退出登录' }));
   }),
 
+  http.get('*/api/v1/auth/sso/providers', () => {
+    return HttpResponse.json<SsoProviderListResult>(
+      ok({ providers: [{ code: 'mock', name: '演示企业单点登录' }] }),
+    );
+  }),
+
+  http.get('*/api/v1/auth/sso/:providerCode/start', ({ params }) => {
+    if (params.providerCode !== 'mock') {
+      return error(404, 'NOT_FOUND', '单点登录提供商不存在或未启用');
+    }
+    return HttpResponse.json<SsoStartResult>(
+      ok({ authorizationUrl: '/sso/callback?mock=1' }),
+    );
+  }),
+
+  http.post('*/api/v1/auth/sso/exchange', () => {
+    const account =
+      accounts.find((item) => item.email === 'admin@demo.aero') ??
+      accounts.find((item) => Boolean(item.tenant));
+    if (!account) {
+      return error(403, 'FORBIDDEN', '单点登录账号未开通或已停用，请联系管理员');
+    }
+    rememberRefresh(account);
+    return HttpResponse.json<LoginResult>(
+      ok({
+        requiresTenantSelection: false,
+        ...sessionFor(account),
+      }),
+    );
+  }),
+
   http.post('*/api/v1/auth/accept-invitation', async ({ request }) => {
     const body = (await request.json().catch(() => null)) as
       | { token?: string; password?: string }
@@ -1949,6 +2057,88 @@ export const handlers = [
       status: record.status,
     }));
     return HttpResponse.json(ok({ items, page, size, total }));
+  }),
+
+  http.get('*/api/v1/subscription-plans', ({ request }) => {
+    const auth = authenticate(request, 'subscription:read');
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json<SubscriptionPlanListResult>(
+      ok({ items: mockSubscriptionPlans.filter((plan) => plan.status === 'ACTIVE') }),
+    );
+  }),
+
+  http.get('*/api/v1/subscription/orders', ({ request }) => {
+    const auth = authenticate(request, 'subscription:read');
+    if (!isActor(auth)) return auth;
+    const items = mockSubscriptionOrders
+      .filter((order) => order.tenantCode === auth.tenantCode)
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 20)
+      .map(toMockSubscriptionOrder);
+    return HttpResponse.json<SubscriptionOrderListResult>(ok({ items }));
+  }),
+
+  http.post('*/api/v1/subscription/orders', async ({ request }) => {
+    const auth = authenticate(request, 'subscription:manage');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as { planCode?: string } | null;
+    const planCode = (body?.planCode ?? '').trim().toLowerCase();
+    if (!/^[a-z0-9-]{1,32}$/.test(planCode)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'planCode', message: '套餐代码格式无效' },
+      ]);
+    }
+    const plan = mockSubscriptionPlans.find(
+      (item) => item.code === planCode && item.status === 'ACTIVE',
+    );
+    if (!plan) return error(404, 'NOT_FOUND', '套餐不存在或已停用');
+    const order: MockSubscriptionOrderState = {
+      orderNo: nextMockOrderNo(),
+      tenantCode: auth.tenantCode,
+      planCode: plan.code,
+      planName: plan.name,
+      amountCents: plan.priceCents,
+      currency: 'CNY',
+      status: 'PENDING',
+      paymentProvider: 'DEMO',
+      createdAt: new Date().toISOString(),
+      paidAt: null,
+    };
+    mockSubscriptionOrders.unshift(order);
+    return HttpResponse.json<SubscriptionOrderResult>(ok(toMockSubscriptionOrder(order)));
+  }),
+
+  http.post('*/api/v1/subscription/orders/:orderNo/pay', ({ request, params }) => {
+    const auth = authenticate(request, 'subscription:manage');
+    if (!isActor(auth)) return auth;
+    const orderNo = String(params.orderNo ?? '');
+    const order = mockSubscriptionOrders.find(
+      (item) => item.tenantCode === auth.tenantCode && item.orderNo === orderNo,
+    );
+    if (!order) return error(404, 'NOT_FOUND', '订单不存在');
+    if (order.status === 'CANCELLED') {
+      return error(409, 'CONFLICT', '订单状态不允许支付');
+    }
+    if (order.status === 'PENDING') {
+      const paidAt = new Date();
+      const endsAt = new Date(paidAt);
+      endsAt.setMonth(endsAt.getMonth() + 1);
+      order.status = 'PAID';
+      order.paidAt = paidAt.toISOString();
+      const subscription = mockSubscriptions[order.tenantCode];
+      const plan = mockSubscriptionPlans.find((item) => item.code === order.planCode);
+      if (subscription && plan) {
+        subscription.planCode = plan.code;
+        subscription.planName = plan.name;
+        subscription.status = 'ACTIVE';
+        subscription.startsAt = paidAt.toISOString();
+        subscription.endsAt = endsAt.toISOString();
+        subscription.calcQuotaMonthly = plan.calcQuotaMonthly;
+        subscription.features = { ...plan.features };
+      }
+    }
+    return HttpResponse.json<SubscriptionOrderResult>(ok(toMockSubscriptionOrder(order)));
   }),
 
   http.get('*/api/v1/workspace/summary', ({ request }) => {

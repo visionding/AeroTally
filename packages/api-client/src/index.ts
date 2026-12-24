@@ -1,5 +1,6 @@
 export * from './generated/model';
 export * from './generated/auth/auth';
+export * from './generated/sso/sso';
 export * from './generated/me/me';
 export * from './generated/roles/roles';
 export * from './generated/team/team';

@@ -10,6 +10,8 @@ servers:
 tags:
   - name: auth
     description: 登录、租户选择、令牌刷新与注销
+  - name: sso
+    description: 企业单点登录（OIDC 授权码 + PKCE）
   - name: me
     description: 当前登录用户与权限
   - name: iam-internal
@@ -170,6 +172,128 @@ paths:
                 $ref: '#/components/schemas/MessageResult'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/sso/providers:
+    get:
+      tags: [sso]
+      operationId: listSsoProviders
+      summary: 已启用的单点登录提供商
+      description: 仅返回已启用且配置完整的 OIDC 提供商展示信息，不暴露密钥或内部端点。
+      security: []
+      responses:
+        '200':
+          description: 提供商列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SsoProviderListResult'
+  /api/v1/auth/sso/{providerCode}/start:
+    get:
+      tags: [sso]
+      operationId: startSsoLogin
+      summary: 生成 OIDC 授权跳转地址
+      description: 生成 state、nonce 与 PKCE code_challenge 并暂存，返回 IdP 授权地址；调用方随后跳转到该地址。
+      security: []
+      parameters:
+        - name: providerCode
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9-]{2,32}$'
+      responses:
+        '200':
+          description: 授权跳转地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SsoStartResult'
+        '404':
+          description: 提供商不存在或未启用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 单点登录暂不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/sso/{providerCode}/callback:
+    get:
+      tags: [sso]
+      operationId: ssoCallback
+      summary: OIDC 授权回调
+      description: |
+        校验 state 与提供商，使用授权码 + PKCE 换取令牌并验证 ID Token（签名、iss、aud、nonce、exp）。
+        成功后写入短期单次 sso_ticket Cookie 并 302 跳转到前端回调页；失败跳转并在查询参数中携带 ssoError。
+      security: []
+      parameters:
+        - name: providerCode
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9-]{2,32}$'
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: 跳转到前端回调页（成功携带 sso_ticket Cookie，失败携带 ssoError）
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              description: sso_ticket（HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth/sso）
+              schema:
+                type: string
+  /api/v1/auth/sso/exchange:
+    post:
+      tags: [sso]
+      operationId: exchangeSsoSession
+      summary: 用 sso_ticket 换取会话
+      description: |
+        消费 HttpOnly 单次 sso_ticket Cookie，按已验证邮箱匹配已有且启用的账号与租户成员，
+        返回与密码登录一致的 LoginResponse；多租户账号返回 selectionToken 进入租户选择。
+      security: []
+      responses:
+        '200':
+          description: 登录成功（或需要选择租户）
+          headers:
+            Set-Cookie:
+              description: refresh_token（单租户直接登录时）并清除 sso_ticket
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '401':
+          description: sso_ticket 无效、过期或已使用（UNAUTHORIZED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 账号未开通或租户不可用（FORBIDDEN / TENANT_DISABLED）
           content:
             application/json:
               schema:
@@ -862,6 +986,154 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription-plans:
+    get:
+      tags: [subscription]
+      operationId: listSubscriptionPlans
+      summary: 可选订阅套餐列表
+      description: 返回 ACTIVE 状态的套餐目录（含价格与月度计算配额），用于 SaaS 租户管理员发起演示订单。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 套餐列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlanListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription/orders:
+    get:
+      tags: [subscription]
+      operationId: listSubscriptionOrders
+      summary: 当前租户最近的订阅订单
+      description: 返回当前租户最近 20 条演示支付订单，按创建时间倒序。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 订单列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionOrderListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [subscription]
+      operationId: createSubscriptionOrder
+      summary: 创建订阅订单（演示支付）
+      description: |
+        为当前租户创建 PENDING 状态的套餐订单；金额取自套餐目录 priceCents。
+        本系统不接入真实支付渠道，订单仅用于演示套餐切换流程。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionOrderRequest'
+      responses:
+        '200':
+          description: 订单已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionOrderResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 套餐不存在或已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/subscription/orders/{orderNo}/pay:
+    post:
+      tags: [subscription]
+      operationId: paySubscriptionOrder
+      summary: 确认演示订单支付
+      description: |
+        演示支付确认：将 PENDING 订单置为 PAID，并把当前租户订阅切换到该订单套餐（新周期从当前时刻起 1 个月）。
+        已 PAID 订单重复确认幂等返回；未接入任何真实支付渠道。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ORD-[0-9A-Z-]{10,40}$'
+      responses:
+        '200':
+          description: 支付确认成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionOrderResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 subscription:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 订单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 订单状态不允许支付
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/workspace/summary:
     get:
       tags: [workspace]
@@ -1335,6 +1607,55 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    SsoProvider:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          example: corp-oidc
+        name:
+          type: string
+          example: 企业单点登录
+    SsoProviderList:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SsoProvider'
+    SsoProviderListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SsoProviderList'
+        traceId:
+          type: string
+    SsoStart:
+      type: object
+      required: [authorizationUrl]
+      properties:
+        authorizationUrl:
+          type: string
+          format: uri
+    SsoStartResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SsoStart'
+        traceId:
+          type: string
     LoginRequest:
       type: object
       required: [email, password]
@@ -2157,6 +2478,126 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/UsagePage'
+        traceId:
+          type: string
+    SubscriptionPlan:
+      type: object
+      required: [code, name, priceCents, calcQuotaMonthly, features, status]
+      properties:
+        code:
+          type: string
+          example: pro
+        name:
+          type: string
+          example: 专业版
+        priceCents:
+          type: integer
+          minimum: 0
+          example: 29900
+        calcQuotaMonthly:
+          type: integer
+          minimum: 0
+          example: 1000
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+    SubscriptionPlanList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionPlan'
+    SubscriptionPlanListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionPlanList'
+        traceId:
+          type: string
+    CreateSubscriptionOrderRequest:
+      type: object
+      required: [planCode]
+      properties:
+        planCode:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: '^[a-z0-9-]+$'
+          example: pro
+    SubscriptionOrder:
+      type: object
+      required: [orderNo, planCode, planName, amountCents, currency, status, paymentProvider, createdAt]
+      properties:
+        orderNo:
+          type: string
+          example: ORD-20261224120000-AB12CD
+        planCode:
+          type: string
+          example: pro
+        planName:
+          type: string
+          example: 专业版
+        amountCents:
+          type: integer
+          minimum: 0
+          example: 29900
+        currency:
+          type: string
+          example: CNY
+        status:
+          type: string
+          enum: [PENDING, PAID, CANCELLED]
+        paymentProvider:
+          type: string
+          enum: [DEMO]
+        createdAt:
+          type: string
+          format: date-time
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+    SubscriptionOrderResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionOrder'
+        traceId:
+          type: string
+    SubscriptionOrderList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionOrder'
+    SubscriptionOrderListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionOrderList'
         traceId:
           type: string
     WorkspaceUsage:
