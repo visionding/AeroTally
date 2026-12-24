@@ -1,5 +1,6 @@
 /**
- * Weather submodule: METAR / TAF / winds / SIGMET providers, sync jobs, cache and internal briefing API.
- * Kept isolated from {@code notam} (separate tables, cache keys, sync schedule and MQ events).
+ * Weather anti-corruption submodule. See {@link com.aerotally.aeroinfo.weather.NoaaAwcWeatherProvider}
+ * for the optional NOAA AWC adapter (METAR/TAF) and {@link com.aerotally.aeroinfo.weather.MockWeatherProvider}
+ * for the offline default.
  */
 package com.aerotally.aeroinfo.weather;
