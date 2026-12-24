@@ -13,6 +13,7 @@ import {
   FilePlus2,
   FileText,
   GitCompareArrows,
+  ListPlus,
   Loader2,
   Plus,
   RefreshCw,
@@ -412,13 +413,22 @@ export function PlansPage(): JSX.Element {
               {selectedForCompare.length > 0 ? ` (${selectedForCompare.length}/2)` : ''}
             </Button>
             {canCreate ? (
-              <Link
-                to="/plans/new"
-                className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
-              >
-                <Plus className="h-4 w-4" aria-hidden />
-                新建飞行计划
-              </Link>
+              <>
+                <Link
+                  to="/plans/batch"
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-card px-3.5 text-sm font-medium transition-colors hover:bg-secondary"
+                >
+                  <ListPlus className="h-4 w-4" aria-hidden />
+                  批量计算
+                </Link>
+                <Link
+                  to="/plans/new"
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+                >
+                  <Plus className="h-4 w-4" aria-hidden />
+                  新建飞行计划
+                </Link>
+              </>
             ) : null}
           </div>
         </div>
