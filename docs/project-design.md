@@ -367,7 +367,8 @@ erDiagram
 | | `waypoint` | id, ident, lat, lon, type, region |
 | | `airway` | id, designator, type, lower_ft, upper_ft |
 | | `airway_segment` | id, airway_id, seq, from_ident, to_ident, distance_nm, route_type |
-| | `navdata_cycle` | id, airac_code, effective_from, effective_to, status, published_at |
+| | `navdata_cycle` | id, airac_code, effective_from, effective_to, status, published_at, airport_count, airway_count, waypoint_count |
+| | `airac_import_job` | id, airac_code, effective_from, effective_to, status, processed, failed, errors(JSON), payload(暂存 JSON), created_at |
 | 飞机/政策（`at_navdata`，全局） | `aircraft_type` | id, icao_code, name, category, tas_kt, fuel_flow_kg_h, mtow_kg, mlw_kg, mzfw_kg, dow_kg, max_fuel_kg, runway_len_m。P0 油耗只用 `fuel_flow_kg_h`，不随重量变化 |
 | | `aircraft_performance_profile` | id, aircraft_type_id, version, params(JSONB), status。P0 不参与计算，留给以后换性能模型 |
 | | `fuel_policy` | id, name, params(JSONB：contingency_pct、final_reserve_min、holding_flow_kg_h、taxi_kg、taxi_min 默认 15、tankering_enabled)。无 `tenant_id`，P0 只有平台模板；`tankering_enabled` 只存储，P0 带油量固定为 0 |
@@ -413,7 +414,9 @@ erDiagram
 | `GET /api/v1/workspace/summary` | iam 读本库配额；调用 flightplan `GET /internal/v1/tenant-plan-stats` 拿草稿/已计算计数和最近 5 条计划。对端超时 300ms 时只返回用量，计划列表为空 |
 | `GET /api/v1/admin/dashboard/summary`、`GET /api/v1/monitor/**` | iam 读租户与配额；flightplan `GET /internal/v1/ops/calc-stats`；aero-info `GET /internal/v1/ops/sync-runs`；navdata `GET /internal/v1/ops/cycle`；再探测各服务 Actuator。任一依赖超时则该块为降级空值，不让整页 500 |
 
-M3 只需要工作台这条。监控聚合放到 M4，在此之前内部 ops 接口可以返回零值。
+M3 接入工作台聚合；M4 接入监控聚合：iam 以 `aerotally.monitor.timeout`（默认 500ms）调用三个 ops 接口并探测各服务 `/actuator/health`，任一依赖超时/异常只降级对应区块并在响应中返回 `degradedSections`/`degraded` 标记。P0 中 aero-info 同步记录为进程内有界内存记录（重启清空），API 调用统计以 `audit_log` 事件近似，二者持久化/请求级计数为 P1。
+
+**AIRAC 暂存与发布**：P0 导入同步校验 JSON 样例，成功时仅把数据暂存于 `airac_import_job.payload` 并生成/更新 DRAFT 周期，不触碰机场/航路/航路点参考表；`publish` 在单事务内应用暂存数据、将旧 ACTIVE 周期置 EXPIRED 并把新周期置 ACTIVE。这样未发布周期不会影响计算上下文，失败导入也不会污染现有数据。CSV/ZIP 与异步大文件导入为 P1。
 
 ---
 
