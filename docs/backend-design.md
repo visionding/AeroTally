@@ -379,6 +379,15 @@ flowchart LR
 - **配置**：flightplan-service `application.yml` 增加 `aerotally.calculation.*`（含 `single-flight-timeout-ms`，环境变量 `CALC_SINGLE_FLIGHT_TIMEOUT_MS`）与 `aerotally.clients.*-timeout-ms`。
 - **测试**：`CalculationServiceTest` 覆盖并发相同输入仅调用一次 `fetchContext` 且各请求获得独立结果副本、permit 用尽返回 429 `CALC_BUSY`、跟随等待超时返回 `CALC_BUSY`、`withVersion` 不修改原结果、失败后占位清理可重试、`CALC_BUSY` 映射为 429 并带 `Retry-After: 2` 响应头。
 
+### 4.15 异步批量计算任务（M5）
+
+- **表结构**：flightplan-service `V5__calc_job.sql`（PG/H2 同步）新增 `calc_job(id, public_id UNIQUE, tenant_id, status, plan_id, plan_public_id, error_code, error_message, request_json, requested_by, created_at, started_at, finished_at, duration_ms)` 与 `(tenant_id, created_at DESC)`、`(status)` 索引；状态 `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED`，公共标识 `cj_` + 数据库 ID。
+- **提交**（`POST /api/v1/flight-plans/batch`，`flightplan:create`，同步返回 202）：`CalcJobService` 在受理时同步校验 1–20 条 `FlightPlanInput`（复用 `CalculationService.normalizeAndValidateDraftInput`，字段错误以 `items[i].<field>` 前缀聚合返回 400），通过后在同一事务内逐条写入 `calc_job`（`QUEUED`）与 `outbox_event`（topic `at-calc-requested`，事件 `calc.requested`，信封 `{eventId, event, occurredAt, tenantId, actorId, data:{jobId}}`），返回 `{jobIds[]}`。
+- **查询**（`GET /api/v1/calc-jobs/{jobId}`，`flightplan:read`）：按租户查询任务；不存在或跨租户返回 404，非法 `jobId` 返回 400；返回状态、`planId`（成功时）、`errorCode`/`errorMessage`（失败时）及时间字段。
+- **执行**（`CalcJobWorker`）：消费 `at-calc-requested`（RocketMQ 消费组 `${aerotally.calc-job.consumer-group:at-flightplan-calc}`；memory profile 由 `InMemoryCalcJobListener` 订阅进程内总线并以 `${aerotally.calc-job.worker-threads:4}` 有界线程池异步执行）。worker 解析 `jobId`，以 `UPDATE ... WHERE id=? AND status='QUEUED'` 原子认领为 `RUNNING`，重复投递/已完成任务直接忽略；解析 `request_json` 后调用 `FlightPlanService.createAsyncPlan`（复用创建事务、配额 `try-consume`、版本快照、审计 outbox 与 `at-plan-calculated` 事件）；成功写回 `plan_id`/`plan_public_id`、`finished_at`、`duration_ms` 为 `SUCCEEDED`；捕获 `ApiException` 记录业务错误码（如 `QUOTA_EXCEEDED`、`VALIDATION_ERROR`）与截断后的错误消息为 `FAILED`，其他异常记录 `INTERNAL_ERROR`。配额在落库前按任务逐条扣减，失败自动释放。
+- **配置**：flightplan-service `application.yml` 增加 `aerotally.calc-job.worker-threads` / `consumer-group`（环境变量 `CALC_JOB_WORKER_THREADS` / `CALC_JOB_CONSUMER_GROUP`）。
+- **测试**：`FlightplanBatchApiTest` 覆盖批量提交 202 与 outbox 信封、任务 QUEUED→RUNNING→SUCCEEDED 并生成计划与版本 1、配额按任务扣减、重复投递不重复计算、跨租户 404、批量校验字段前缀与空列表 400、配额失败记录 `FAILED`/`QUOTA_EXCEEDED`，以及认证/权限/404 校验。
+
 ---
 
 ## 5. 高并发计划计算
@@ -394,10 +403,10 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 交互式（同步） | `POST /api/v1/flight-plans/calculate` | 网关 → flightplan → 计算 → 返回 | P95 < 800 ms | 支持幂等键、结果缓存、single-flight |
 | 持久化创建 | `POST /api/v1/flight-plans` | 计算 + 写库（计划/腿/燃油/重量/备降/快照） | P95 < 1 s | 默认持久化；预览计算 `persist=false` 不落库 |
-| 批量/异步 | `POST /api/v1/flight-plans/batch` 或 `?async=true` | 写 `calc_job` + RocketMQ `at-calc-requested` → worker 消费 | 最终一致 | 202 + jobId，轮询/SSE |
+| 批量/异步 | `POST /api/v1/flight-plans/batch` | 写 `calc_job` + outbox `at-calc-requested` → worker 消费 | 最终一致 | 202 + jobIds（1–20 项），轮询 `GET /api/v1/calc-jobs/{jobId}`；见 §4.15 |
 | 重算 | `POST /api/v1/flight-plans/{id}/recalculate` | 读原计划输入重新计算 | 同步/异步 | 成功落库前同样 `try-consume`，并写入新版本 |
 
-M2 先做同步纯函数和配额扣减。单飞、Bulkhead、异步队列放到 M5，不挡住计算主路径。公式见主文档 §6.2。
+同步路径已包含单飞、Bulkhead 与配额扣减（§4.14）；异步批量任务（`calc_job` + outbox + worker）已在 M5 实现（§4.15），并复用同步创建与持久化逻辑。公式见主文档 §6.2。
 
 ### 5.3 请求处理流程（交互式）
 
@@ -441,7 +450,7 @@ sequenceDiagram
 - **上下文批取**：navdata `calc-context`（机场 + 航路 + 机型 + 燃油政策）一次返回；aero-info `aero-briefing`（气象 + NOTAM）一次返回。navdata 快照可在 M4 之后按 AIRAC 版本放进 Caffeine。
 - **持久化优化**：`reWriteBatchedInserts=true`；腿/备降批量 insert；单事务短写；预览计算 `persist=false` 只写缓存，避免高频写放大；快照 JSONB 一次写入。
 - **计算纯函数化**：输入 → 输出无共享可变状态；策略模式替换算法实现（性能/燃油/备降）；便于单测与并行。
-- **批量任务消费者**：RocketMQ `at-calc-requested` 独立消费组，`consumeThreadNumber=8`（示例），worker 与交互式使用不同线程池/队列；按 jobId 幂等；失败重试与 DLQ（见 §6）。
+- **批量任务消费者**：RocketMQ `at-calc-requested` 独立消费组 `at-flightplan-calc`（`aerotally.calc-job.consumer-group`），worker 与交互式使用不同线程池/队列；worker 通过 `QUEUED → RUNNING` 条件更新按 jobId 幂等；业务失败写入 `calc_job.error_code/error_message` 后确认，系统异常可由 RocketMQ 重投与 DLQ 兜底（见 §6）。memory profile 使用有界线程池异步消费进程内总线。
 
 ### 5.5 限流、配额与背压
 

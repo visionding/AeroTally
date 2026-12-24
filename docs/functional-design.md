@@ -412,11 +412,11 @@
 5. 「导出 OFP」→ `GET /api/v1/flight-plans/{id}/ofp`（HTML 预览 / PDF 下载）。
 6. 异常：400 → 字段错误定位步骤；429 `QUOTA_EXCEEDED` / `CALC_BUSY` → 提示；503 `NAVDATA_UNAVAILABLE` → 提示稍后重试。
 
-### 5.2 异步/批量计算（P1）
+### 5.2 异步/批量计算（P1，M5 已实现接口）
 
-1. `POST /api/v1/flight-plans/batch`（items[]）→ 202 返回 `{jobIds[]}`。
-2. 轮询 `GET /api/v1/calc-jobs/{jobId}`（2s 退避）或 SSE；状态 QUEUED → RUNNING → SUCCEEDED / FAILED，SUCCEEDED 时含结果引用（planId 或 `resultRef`），FAILED 含错误码。
-3. 完成后刷新计划库；失败项提供错误原因与重试入口（P1）。
+1. `POST /api/v1/flight-plans/batch`（items[]，1–20 项，`flightplan:create`）→ 同步校验输入，202 返回 `{jobIds[]}`；字段错误按 `items[i].<field>` 返回 400。
+2. 轮询 `GET /api/v1/calc-jobs/{jobId}`（`flightplan:read`，2s 退避；SSE 为后续项）；状态 QUEUED → RUNNING → SUCCEEDED / FAILED，SUCCEEDED 时含 `planId`，FAILED 含 `errorCode`/`errorMessage`。
+3. 完成后刷新计划库；失败项提供错误原因与重试入口（P1）。每个任务独立扣减配额并在落库后生成计划 version 1。
 
 ```mermaid
 stateDiagram-v2
