@@ -198,10 +198,11 @@
 | | `extraFuelKg` | 数字输入 | 可选，0–100,000，默认 0 |
 | 4 备降与航路 | `alternateIcao` | 可选机场搜索选择 | 若填写：存在、≠ origin/destination |
 | | `alternateRadiusNm` | 数字输入 | 可选，50–500，默认 200；留空 `alternateIcao` 时用于自动推荐 |
+| | `etopsMinutes` | 下拉：关闭 / 60 / 90 / 120 / 180 / 240 分钟 | 可选，0（关闭）或 60–370 分钟，默认关闭；演示级 ETOPS 评估，不作为放行依据 |
 | 5 检查并计算 | — | 只读汇总（分组）+ 「预览计算」「保存草稿」「保存并生成」 | 汇总显示缺失/错误项并可点击跳回对应步骤 |
 
 - **Step 5 行为**：
-  - **预览计算** → `POST /api/v1/flight-plans/calculate`（`persist=false`）+ `Idempotency-Key`；成功后在当前页展示结果摘要面板（距离/时间/燃油/重量限制/备降 Top3/warnings），提供「保存为计划」。预览不落库、不占版本、不扣配额。重心显示「未计算」。
+  - **预览计算** → `POST /api/v1/flight-plans/calculate`（`persist=false`）+ `Idempotency-Key`；成功后在当前页展示结果摘要面板（距离/时间/燃油/重量限制/备降 Top3/4D 航迹/ETOPS 评估/warnings），提供「保存为计划」。预览不落库、不占版本、不扣配额。重心显示「未计算」。
   - **保存草稿** → `POST /api/v1/flight-plans`（`draft=true`）→ 状态 DRAFT，跳 `/plans/:id`。
   - **保存并生成** → `POST /api/v1/flight-plans`（`draft=false`，`calculate=true` 默认）→ 状态 CALCULATED（version 1），返回 planId + result → 跳 `/plans/:id`。
   - **编辑草稿（复用）**：保存 `PATCH /api/v1/flight-plans/{id}`；计算 `POST /api/v1/flight-plans/{id}/recalculate`（生成版本 v1）。
@@ -221,9 +222,11 @@
   - **Warnings 面板**：渲染 `warnings[]`（code/message/severity）；固定显示 `DEMO_DATA_NOT_FOR_DISPATCH`；`WEATHER_STALE` / `NOTAM_UNAVAILABLE` / `WEIGHT_LIMIT_EXCEEDED` / `ALTERNATE_NONE` 等按严重级别着色。
 - **Tabs**：
   1. **航路分段**：seq、from、to、airway、distanceNm、trueCourseDeg、风（dir/kt）、groundSpeedKt、timeMin、fuelKg、altitudeFt；DRAFT 空态。
-  2. **燃油与重量**：燃油分解（taxi/trip/contingency/alternate/finalReserve/extra/tankering，takeoffFuelKg、landingFuelKg）+ 重量校验（dow/zfw/tow/lw 与 mtow/mlw/mzfw、cgPct、limitsOk、limitingFactor、maxPayloadKg）；超限红色高亮并展示建议。
-  3. **备降与气象**：备降场表（rank、icao、name、distanceNm、weatherOk、score、reason）+ 气象/NOTAM 摘要（METAR/TAF、SIGMET、NOTAM 列表可展开原文；展示 source/observedAt/stale）。
-  4. **版本历史**：版本列表（version、calculatedAt、触发人、navdataCycle、weatherSnapshotAt）+ 查看指定版本（只读）+ 对比入口（P1）。
+  2. **4D 航迹**：航迹点表（seq、ident、phase、timeUtc、elapsedMin、altitudeFt、lat/lon）与简化剖面说明；旧快照缺失时显示空态。
+  3. **ETOPS**：规则时间、单发改航速度、应急半径、最大改航距离/时间、是否超限、合格机场数、关键点（坐标/累计时间/最近机场/距离/时间）、距航路最近的合格机场表与演示免责说明；未启用时显示「未启用」空态。
+  4. **燃油与重量**：燃油分解（taxi/trip/contingency/alternate/finalReserve/extra/tankering，takeoffFuelKg、landingFuelKg）+ 重量校验（dow/zfw/tow/lw 与 mtow/mlw/mzfw、cgPct、limitsOk、limitingFactor、maxPayloadKg）；超限红色高亮并展示建议。
+  5. **备降与气象**：备降场表（rank、icao、name、distanceNm、weatherOk、score、reason）+ 气象/NOTAM 摘要（METAR/TAF、SIGMET、NOTAM 列表可展开原文；展示 source/observedAt/stale）。
+  6. **版本历史**：版本列表（version、calculatedAt、触发人、navdataCycle、weatherSnapshotAt）+ 查看指定版本（只读）+ 对比入口（P1）。
 - **OFP**：点击导出 → 打开 HTML 预览或下载 PDF（加载态、防重复点击）；内容含免责声明。
 - **空态/错误**：DRAFT 无 result → 各区块空态并提示先计算；404 统一为「计划不存在或无权访问」；请求失败重试。
 - **接口**：`GET /api/v1/flight-plans/{id}`、`GET /api/v1/flight-plans/{id}/versions`、`GET /api/v1/flight-plans/{id}/versions/{version}`、`POST /api/v1/flight-plans/{id}/recalculate`、`GET /api/v1/flight-plans/{id}/ofp`、`DELETE /api/v1/flight-plans/{id}`。
@@ -613,6 +616,7 @@ stateDiagram-v2
 | `extraFuelKg` | integer (kg) | 否 | 0–100,000，默认 0 | Step 3 |
 | `alternateIcao` | string (ICAO) | 否 | 4 位 ICAO；存在；≠ origin/destination；空则自动推荐 | Step 4 |
 | `alternateRadiusNm` | integer (NM) | 否 | 50–500，默认 200 | Step 4 |
+| `etopsMinutes` | integer (min) | 否 | 0（关闭）或 60–370，默认 0；演示级 ETOPS 评估 | Step 4 |
 | `Idempotency-Key` | header | 写操作建议 | UUID；同一提交尝试保持，成功/失败后重置 | — |
 
 ### 7.3 管理与表单字段规则

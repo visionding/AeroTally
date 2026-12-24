@@ -435,9 +435,11 @@ M3 只需要工作台这条。监控聚合放到 M4，在此之前内部 ops 接
   ↓
 [6] 重量限制（不含重心）
   ↓
-[7] 组装 warnings（始终含 DEMO_DATA_NOT_FOR_DISPATCH）
+[7] 生成 4D 航迹（ETD + 分段累计时间）与可选 ETOPS 评估
   ↓
-[8] 仅持久化路径：iam 同步扣配额 → 写 plan 及子表与 outbox
+[8] 组装 warnings（始终含 DEMO_DATA_NOT_FOR_DISPATCH）
+  ↓
+[9] 仅持久化路径：iam 同步扣配额 → 写 plan 及子表与 outbox
 ```
 
 重量超限仍返回 200，并在 `warnings` 里放 `WEIGHT_LIMIT_EXCEEDED`（severity `ERROR`），方便界面展示红字。字段不合法才返回 400。
@@ -461,6 +463,8 @@ P0 油耗只用机型上的常数 `fuel_flow_kg_h`，不读取重量，也不做
 | 重量 | `zfw = dow + payload`；`tow = zfw + takeoffFuel`；`lw = tow − trip`。超限时 `limitsOk=false`，`limitingFactor` 取第一个命中：`ZFW`、`MTOW`、`MLW`、`MAX_FUEL`、`RUNWAY`。`maxPayloadKg` 按该限制回推，不小于 0 |
 | 重心 | P0 不计算。`cgPct=null`，`cgStatus=NOT_COMPUTED`。没有站位输入，不编造百分比 |
 | 轮挡时间 | `blockTimeMin = flightTimeMin + taxiMin`，`taxiMin` 来自燃油政策，默认 15。滑行油用政策里的 `taxiKg`，不从滑行时间换算 |
+| 4D 航迹 | 演示级简化：起点为 ETD，后续每个航路点 `timeUtc = ETD + Σ 前序航段原始时间`（秒级四舍五入），`elapsedMin` 保留 1 位小数；高度剖面起降点 0 ft、航路点取 `cruiseAltitudeFt`；不含爬升/下降、时间约束与风温剖面 |
+| ETOPS 评估 | 可选输入 `etopsMinutes`（0 关闭，或 60–370）。演示级：静风单发改航速度 `diversionSpeedKt = 0.85 × tasUsed`，应急半径 `radiusNm = diversionSpeedKt × etopsMinutes / 60`。沿各航段大圆每 50 NM 采样（含端点），对每个采样点找最近合格机场（上下文内所有机场，最长跑道 ≥ 机型 `runway_len_m`，含起降场）；记录最大最近距离与关键点。最大距离 > 半径时 `withinLimit=false` 并加 `ETOPS_LIMIT_EXCEEDED`（ERROR）；无合格机场时 `criticalPoint=null`、`withinLimit=false`。另返回距航路最近的至多 5 个合格机场。不计算 ETOPS 燃油、进入/退出点与等时点 |
 | 多航路 | P0 只有用户航路或大圆。P1 再用 Dijkstra 在航路网上出 2–3 条候选 |
 
 > **边界声明**：所有输出都带「演示计算结果，非签派放行依据」标识；数据为样例数据。上述步骤封装为纯函数，单测锁定舍入和 warning。以后替换性能模型时只换这一层。
