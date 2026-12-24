@@ -12,6 +12,7 @@ export * from './generated/monitor/monitor';
 export * from './generated/workspace/workspace';
 export * from './generated/api-keys/api-keys';
 export * from './generated/webhooks/webhooks';
+export * from './generated/settings/settings';
 export * from './generated/notifications/notifications';
 export * from './generated/airports/airports';
 export * from './generated/airways/airways';

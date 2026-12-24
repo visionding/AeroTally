@@ -34,6 +34,7 @@ import type {
   SubscriptionPlanResult,
   SubscriptionRecord,
   SubscriptionRecordPageResult,
+  SystemSettings,
   TeamInvitation,
   TeamInvitationRoleCode,
   TeamInvitationStatus,
@@ -981,6 +982,26 @@ function authenticatePlatformAdmin(request: Request): MockActor | ReturnType<typ
   }
   return { me, tenantCode: me.tenant?.code ?? '', userId: me.user.id };
 }
+
+function authenticateSettings(request: Request): MockActor | ReturnType<typeof error> {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  if (!me.permissions.includes('setting:manage')) {
+    return error(403, 'FORBIDDEN', '缺少 setting:manage 权限');
+  }
+  return { me, tenantCode: me.tenant?.code ?? '', userId: me.user.id };
+}
+
+let mockSystemSettings: SystemSettings = {
+  defaultAlternateRadiusNm: 200,
+  announcement: '',
+  demoBannerEnabled: true,
+  updatedBy: 'usr_1',
+  updatedAt: '2026-12-20T08:00:00Z',
+};
 
 function parseAdminPage(url: URL): { page: number; size: number } | ReturnType<typeof error> {
   const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
@@ -5229,5 +5250,49 @@ export const handlers = [
       items,
     };
     return HttpResponse.json(ok(data));
+  }),
+  http.get('*/api/v1/settings', ({ request }) => {
+    const auth = authenticateSettings(request);
+    if (!isActor(auth)) return auth;
+    return HttpResponse.json(ok({ ...mockSystemSettings }));
+  }),
+
+  http.put('*/api/v1/settings', async ({ request }) => {
+    const auth = authenticateSettings(request);
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as {
+      defaultAlternateRadiusNm?: number;
+      announcement?: string;
+      demoBannerEnabled?: boolean;
+    } | null;
+    const issues: MockValidationIssue[] = [];
+    if (
+      typeof body?.defaultAlternateRadiusNm !== 'number' ||
+      !Number.isInteger(body.defaultAlternateRadiusNm) ||
+      body.defaultAlternateRadiusNm < 50 ||
+      body.defaultAlternateRadiusNm > 500
+    ) {
+      issues.push({
+        field: 'defaultAlternateRadiusNm',
+        message: '默认备降半径必须在 50..500 NM 之间',
+      });
+    }
+    if (typeof body?.announcement !== 'string') {
+      issues.push({ field: 'announcement', message: '公告文案不能为空' });
+    } else if (body.announcement.trim().length > 500) {
+      issues.push({ field: 'announcement', message: '公告文案不能超过 500 个字符' });
+    }
+    if (typeof body?.demoBannerEnabled !== 'boolean') {
+      issues.push({ field: 'demoBannerEnabled', message: '演示横幅开关不能为空' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    mockSystemSettings = {
+      defaultAlternateRadiusNm: body!.defaultAlternateRadiusNm!,
+      announcement: body!.announcement!.trim(),
+      demoBannerEnabled: body!.demoBannerEnabled!,
+      updatedBy: auth.userId,
+      updatedAt: new Date().toISOString(),
+    };
+    return HttpResponse.json(ok({ ...mockSystemSettings }));
   }),
 ];
