@@ -2132,7 +2132,7 @@ components:
           format: date-time
     OpsCalcStats:
       type: object
-      required: [from, to, succeeded, failed, failureRate, p95DurationMs, failures]
+      required: [from, to, queued, running, succeeded, failed, failureRate, p95DurationMs, failures]
       properties:
         from:
           type: string
@@ -2140,6 +2140,12 @@ components:
         to:
           type: string
           format: date-time
+        queued:
+          type: integer
+          description: 时间范围内创建的异步计算任务中当前处于 QUEUED 的数量
+        running:
+          type: integer
+          description: 时间范围内创建的异步计算任务中当前处于 RUNNING 的数量
         succeeded:
           type: integer
         failed:
