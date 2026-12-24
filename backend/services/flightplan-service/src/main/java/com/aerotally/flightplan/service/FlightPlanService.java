@@ -124,7 +124,21 @@ public class FlightPlanService {
     }
 
     public FlightPlanDetail create(CreateFlightPlanRequest request, String idempotencyKey) {
-        Actor actor = requireActor();
+        return createForActor(request, idempotencyKey, requireActor());
+    }
+
+    /**
+     * Creates and calculates a plan on behalf of an explicit actor (used by the async calc-job worker).
+     */
+    public FlightPlanDetail createAsyncPlan(long tenantId, long userId, FlightPlanInput rawInput) {
+        CreateFlightPlanRequest request = new CreateFlightPlanRequest()
+                .input(rawInput)
+                .draft(false)
+                .calculate(true);
+        return createForActor(request, null, new Actor(tenantId, userId));
+    }
+
+    private FlightPlanDetail createForActor(CreateFlightPlanRequest request, String idempotencyKey, Actor actor) {
         if (request == null || request.getInput() == null) {
             throw validation("input", "计算输入不能为空");
         }

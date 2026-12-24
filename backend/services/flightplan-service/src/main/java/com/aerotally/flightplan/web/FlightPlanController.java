@@ -5,6 +5,8 @@ import com.aerotally.flightplan.generated.api.FlightPlansApi;
 import com.aerotally.flightplan.generated.model.CalculateFlightPlanRequest;
 import com.aerotally.flightplan.generated.model.CompareRequest;
 import com.aerotally.flightplan.generated.model.FlightPlanCompareResult;
+import com.aerotally.flightplan.generated.model.BatchCalcJobResult;
+import com.aerotally.flightplan.generated.model.BatchCreateFlightPlanRequest;
 import com.aerotally.flightplan.generated.model.CalculatePreviewResult;
 import com.aerotally.flightplan.generated.model.CreateFlightPlanRequest;
 import com.aerotally.flightplan.generated.model.FlightPlanDetailResult;
@@ -13,9 +15,11 @@ import com.aerotally.flightplan.generated.model.MessageResult;
 import com.aerotally.flightplan.generated.model.PlanVersionDetailResult;
 import com.aerotally.flightplan.generated.model.PlanVersionListResult;
 import com.aerotally.flightplan.generated.model.UpdateFlightPlanRequest;
+import com.aerotally.flightplan.service.CalcJobService;
 import com.aerotally.flightplan.service.FlightPlanCompareService;
 import com.aerotally.flightplan.service.FlightPlanService;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,10 +31,13 @@ public class FlightPlanController implements FlightPlansApi {
 
     private final FlightPlanService service;
     private final FlightPlanCompareService compareService;
+    private final CalcJobService calcJobService;
 
-    public FlightPlanController(FlightPlanService service, FlightPlanCompareService compareService) {
+    public FlightPlanController(FlightPlanService service, FlightPlanCompareService compareService,
+                                CalcJobService calcJobService) {
         this.service = service;
         this.compareService = compareService;
+        this.calcJobService = calcJobService;
     }
 
     @Override
@@ -50,6 +57,17 @@ public class FlightPlanController implements FlightPlansApi {
     public ResponseEntity<FlightPlanDetailResult> createFlightPlan(CreateFlightPlanRequest request,
                                                                    String idempotencyKey) {
         return detail(service.create(request, idempotencyKey));
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('flightplan:create')")
+    public ResponseEntity<BatchCalcJobResult> createFlightPlanBatch(BatchCreateFlightPlanRequest request) {
+        BatchCalcJobResult body = new BatchCalcJobResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(calcJobService.createBatch(request == null ? null : request.getItems()));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(body);
     }
 
     @Override
