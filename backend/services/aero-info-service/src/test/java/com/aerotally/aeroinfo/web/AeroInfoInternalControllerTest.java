@@ -5,6 +5,7 @@ import com.aerotally.aeroinfo.generated.model.AeroBriefingResult;
 import com.aerotally.aeroinfo.generated.model.BriefingPoint;
 import com.aerotally.aeroinfo.notam.NotamProvider;
 import com.aerotally.aeroinfo.notam.NotamRecord;
+import com.aerotally.aeroinfo.ops.SyncRunTracker;
 import com.aerotally.aeroinfo.weather.WeatherObservation;
 import com.aerotally.aeroinfo.weather.WeatherProvider;
 import com.aerotally.aeroinfo.weather.WindObservation;
@@ -58,7 +59,8 @@ class AeroInfoInternalControllerTest {
                 return "FAA_NOTAM";
             }
         };
-        AeroInfoInternalController controller = new AeroInfoInternalController(weather, notams);
+        SyncRunTracker tracker = new SyncRunTracker();
+        AeroInfoInternalController controller = new AeroInfoInternalController(weather, notams, tracker);
         AeroBriefingRequest request = new AeroBriefingRequest();
         request.setStations(List.of("ZSPD"));
         BriefingPoint point = new BriefingPoint();
@@ -74,5 +76,7 @@ class AeroInfoInternalControllerTest {
         assertThat(result.getData().getStationWeather()).hasSize(2);
         assertThat(result.getData().getNotams()).hasSize(1);
         assertThat(result.getData().getNotams().get(0).getSource()).isEqualTo("FAA_NOTAM");
+        assertThat(tracker.recent(10)).hasSize(2);
+        assertThat(tracker.recent(10).get(0).getDataset()).isEqualTo(com.aerotally.aeroinfo.generated.model.OpsSyncRun.DatasetEnum.NOTAM);
     }
 }

@@ -97,6 +97,34 @@ class AeroInfoApiTest {
     }
 
     @Test
+    void opsSyncRunsRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/internal/v1/ops/sync-runs"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void opsSyncRunsRecordsProviderPulls() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/metar/ZSPD"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/notams").param("airport", "ZSPD"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/internal/v1/ops/sync-runs").param("limit", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.items", hasSize(2)))
+                .andExpect(jsonPath("$.data.items[0].dataset").value("NOTAM"))
+                .andExpect(jsonPath("$.data.items[0].provider").value("MOCK"))
+                .andExpect(jsonPath("$.data.items[0].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.items[0].fetched").value(1))
+                .andExpect(jsonPath("$.data.items[0].upserted").value(0))
+                .andExpect(jsonPath("$.data.items[0].failed").value(0))
+                .andExpect(jsonPath("$.data.items[1].dataset").value("WEATHER"))
+                .andExpect(jsonPath("$.data.generatedAt").exists());
+    }
+
+    @Test
     @WithMockUser(authorities = "navdata:read")
     void invalidBriefingAltitudeIsRejected() throws Exception {
         String body = """
