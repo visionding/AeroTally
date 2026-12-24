@@ -144,6 +144,29 @@ class FlightPlanApiTest {
                 registration == null ? "null" : "\"" + registration + "\"");
     }
 
+    private static String inputJsonWithEtops(int etopsMinutes) {
+        String etd = Instant.now().plusSeconds(3600).toString();
+        return """
+                {
+                  "input": {
+                    "origin": "ZSPD",
+                    "destination": "ZBAA",
+                    "etdUtc": "%s",
+                    "routeMode": "AIRWAY",
+                    "routeText": "ZSPD A593 PUD ZBAA",
+                    "aircraftType": "A320",
+                    "payloadKg": 12000,
+                    "costIndex": 30,
+                    "cruiseAltitudeFt": 33000,
+                    "fuelPolicyId": "standard-jet",
+                    "extraFuelKg": 0,
+                    "alternateRadiusNm": 200,
+                    "etopsMinutes": %d
+                  }
+                }
+                """.formatted(etd, etopsMinutes);
+    }
+
     private static String createJson(boolean draft, boolean calculate, String registration) {
         String etd = Instant.now().plusSeconds(3600).toString();
         return """
@@ -243,12 +266,49 @@ class FlightPlanApiTest {
                 .andExpect(jsonPath("$.data.result.weight.cgStatus").value("NOT_COMPUTED"))
                 .andExpect(jsonPath("$.data.result.warnings[?(@.code == 'DEMO_DATA_NOT_FOR_DISPATCH')]").exists())
                 .andExpect(jsonPath("$.data.result.alternates[0].icao").value("ZBTJ"))
+                .andExpect(jsonPath("$.data.result.trajectory.length()").value(3))
+                .andExpect(jsonPath("$.data.result.trajectory[0].ident").value("ZSPD"))
+                .andExpect(jsonPath("$.data.result.trajectory[0].phase").value("ORIGIN"))
+                .andExpect(jsonPath("$.data.result.trajectory[1].ident").value("PUD"))
+                .andExpect(jsonPath("$.data.result.trajectory[1].phase").value("ENROUTE"))
+                .andExpect(jsonPath("$.data.result.trajectory[2].ident").value("ZBAA"))
+                .andExpect(jsonPath("$.data.result.trajectory[2].phase").value("DESTINATION"))
+                .andExpect(jsonPath("$.data.result.etops.enabled").value(false))
+                .andExpect(jsonPath("$.data.result.etops.withinLimit").value(true))
                 .andExpect(jsonPath("$.data.result.meta.navdataCycle").value("DEMO-2614"));
 
         verify(quotaClient, never()).consume(anyLong(), anyString(), anyString(), anyString());
         verify(quotaClient, never()).release(anyLong(), anyString(), anyString(), anyString());
         Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
         assertThat(plans).isZero();
+    }
+
+    @Test
+    void previewWithEtopsReturnsAssessmentAndRejectsInvalidRuleTime() throws Exception {
+        mockMvc.perform(post("/api/v1/flight-plans/calculate")
+                        .with(dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(inputJsonWithEtops(120)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.input.etopsMinutes").value(120))
+                .andExpect(jsonPath("$.data.result.etops.enabled").value(true))
+                .andExpect(jsonPath("$.data.result.etops.ruleTimeMin").value(120))
+                .andExpect(jsonPath("$.data.result.etops.diversionSpeedKt").isNumber())
+                .andExpect(jsonPath("$.data.result.etops.radiusNm").isNumber())
+                .andExpect(jsonPath("$.data.result.etops.withinLimit").value(true))
+                .andExpect(jsonPath("$.data.result.etops.suitableAirportCount").value(3))
+                .andExpect(jsonPath("$.data.result.etops.criticalPoint.nearestIcao").exists())
+                .andExpect(jsonPath("$.data.result.etops.criticalPoint.lat").isNumber())
+                .andExpect(jsonPath("$.data.result.etops.alternates.length()").value(3))
+                .andExpect(jsonPath("$.data.result.etops.alternates[0].icao").exists());
+
+        mockMvc.perform(post("/api/v1/flight-plans/calculate")
+                        .with(dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(inputJsonWithEtops(30)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.details[0].field").value("etopsMinutes"));
     }
 
     @Test

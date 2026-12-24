@@ -301,6 +301,167 @@ class FlightPlanCalculatorTest {
     }
 
     @Test
+    void trajectoryFollowsEtdAndLegTimesWithSimplifiedAltitudeProfile() {
+        CalculationResult result = calculator.calculate(
+                input("ZSPD", "ZBAA", RouteMode.GREAT_CIRCLE, null, null, 12000),
+                context("ZSPD", "ZBAA", Map.of(), Map.of(), Map.of(), Map.of(), false, false));
+
+        assertThat(result.trajectory()).hasSize(2);
+        TrajectoryPoint origin = result.trajectory().get(0);
+        assertThat(origin.seq()).isEqualTo(1);
+        assertThat(origin.ident()).isEqualTo("ZSPD");
+        assertThat(origin.lat()).isEqualByComparingTo("0");
+        assertThat(origin.lon()).isEqualByComparingTo("0");
+        assertThat(origin.timeUtc()).isEqualTo(ETD);
+        assertThat(origin.elapsedMin()).isEqualByComparingTo("0.0");
+        assertThat(origin.altitudeFt()).isZero();
+        assertThat(origin.phase()).isEqualTo(TrajectoryPoint.Phase.ORIGIN);
+
+        TrajectoryPoint destination = result.trajectory().get(1);
+        assertThat(destination.seq()).isEqualTo(2);
+        assertThat(destination.ident()).isEqualTo("ZBAA");
+        assertThat(destination.lat()).isEqualByComparingTo("1");
+        assertThat(destination.lon()).isEqualByComparingTo("0");
+        assertThat(destination.timeUtc()).isEqualTo(ETD.plusSeconds(8 * 60));
+        assertThat(destination.elapsedMin()).isEqualByComparingTo("8.0");
+        assertThat(destination.altitudeFt()).isZero();
+        assertThat(destination.phase()).isEqualTo(TrajectoryPoint.Phase.DESTINATION);
+    }
+
+    @Test
+    void trajectoryIncludesEnrouteWaypointsAtCruiseAltitude() {
+        Airport origin = airport("ZSPD", 0, 0, new Runway("18L", 3800));
+        Airport destination = airport("ZBAA", 1, 1, new Runway("18L", 3800));
+        Map<String, RoutePoint> points = Map.of("PUD", new RoutePoint("PUD", coordinates(0, 1)));
+        Map<String, Airway> airways = Map.of("A593", new Airway("A593", List.of(
+                new AirwaySegment("ZSPD", "PUD", new BigDecimal("90.00")))));
+        CalculationContext ctx = new CalculationContext(
+                origin, destination,
+                Map.of("ZSPD", origin, "ZBAA", destination),
+                points, airways, a320(), standardPolicy(), Map.of(), Map.of(), false, false);
+
+        CalculationResult result = calculator.calculate(
+                input("ZSPD", "ZBAA", RouteMode.AIRWAY, "ZSPD A593 PUD ZBAA", null, 12000), ctx);
+
+        assertThat(result.trajectory()).hasSize(3);
+        TrajectoryPoint enroute = result.trajectory().get(1);
+        assertThat(enroute.seq()).isEqualTo(2);
+        assertThat(enroute.ident()).isEqualTo("PUD");
+        assertThat(enroute.lat()).isEqualByComparingTo("0");
+        assertThat(enroute.lon()).isEqualByComparingTo("1");
+        assertThat(enroute.elapsedMin()).isEqualByComparingTo("12.0");
+        assertThat(enroute.timeUtc()).isEqualTo(ETD.plusSeconds(12 * 60));
+        assertThat(enroute.altitudeFt()).isEqualTo(33000);
+        assertThat(enroute.phase()).isEqualTo(TrajectoryPoint.Phase.ENROUTE);
+
+        TrajectoryPoint destinationPoint = result.trajectory().get(2);
+        assertThat(destinationPoint.ident()).isEqualTo("ZBAA");
+        assertThat(destinationPoint.elapsedMin()).isEqualByComparingTo("20.0");
+        assertThat(destinationPoint.timeUtc()).isEqualTo(ETD.plusSeconds(20 * 60));
+        assertThat(destinationPoint.altitudeFt()).isZero();
+        assertThat(destinationPoint.phase()).isEqualTo(TrajectoryPoint.Phase.DESTINATION);
+    }
+
+    @Test
+    void etopsDisabledByDefault() {
+        CalculationResult result = calculator.calculate(
+                input("ZSPD", "ZBAA", RouteMode.GREAT_CIRCLE, null, null, 12000),
+                context("ZSPD", "ZBAA", Map.of(), Map.of(), Map.of(), Map.of(), false, false));
+
+        assertThat(result.etops().enabled()).isFalse();
+        assertThat(result.etops().ruleTimeMin()).isZero();
+        assertThat(result.etops().diversionSpeedKt()).isEqualByComparingTo("382.5");
+        assertThat(result.etops().radiusNm()).isEqualByComparingTo("0.0");
+        assertThat(result.etops().withinLimit()).isTrue();
+        assertThat(result.etops().suitableAirportCount()).isZero();
+        assertThat(result.etops().criticalPoint()).isNull();
+        assertThat(result.etops().alternates()).isEmpty();
+        assertThat(result.warnings()).extracting(Warning::code).doesNotContain("ETOPS_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    void etopsWithinLimitReportsCriticalPointAndSuitableAlternates() {
+        CalculationResult result = calculator.calculate(
+                inputWithEtops("ZSPD", "ZBAA", 60),
+                context("ZSPD", "ZBAA", Map.of(), Map.of(), Map.of(), Map.of(), false, false));
+
+        EtopsResult etops = result.etops();
+        assertThat(etops.enabled()).isTrue();
+        assertThat(etops.ruleTimeMin()).isEqualTo(60);
+        assertThat(etops.diversionSpeedKt()).isEqualByComparingTo("382.5");
+        assertThat(etops.radiusNm()).isEqualByComparingTo("382.5");
+        assertThat(etops.withinLimit()).isTrue();
+        assertThat(etops.suitableAirportCount()).isEqualTo(2);
+        assertThat(etops.maxDiversionDistanceNm()).isEqualByComparingTo("30.0");
+        assertThat(etops.maxDiversionTimeMin()).isEqualByComparingTo("4.7");
+        assertThat(etops.criticalPoint()).isNotNull();
+        assertThat(etops.criticalPoint().nearestIcao()).isEqualTo("ZBAA");
+        assertThat(etops.criticalPoint().nearestDistanceNm()).isEqualByComparingTo("30.0");
+        assertThat(etops.criticalPoint().nearestTimeMin()).isEqualByComparingTo("4.7");
+        assertThat(etops.criticalPoint().elapsedMin()).isEqualByComparingTo("4.0");
+        assertThat(etops.alternates()).extracting(EtopsResult.Alternate::icao)
+                .containsExactly("ZBAA", "ZSPD");
+        assertThat(etops.alternates().get(0).distanceToRouteNm()).isEqualByComparingTo("0.0");
+        assertThat(etops.alternates().get(0).runwayLengthM()).isEqualTo(3800);
+        assertThat(result.warnings()).extracting(Warning::code).doesNotContain("ETOPS_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    void etopsExceedingRuleTimeAddsErrorWarningAndLongerRulePasses() {
+        CalculationContext ctx = contextWithCoordinates("ZSPD", 0, 0, "ZBAA", 15, 0);
+
+        CalculationResult exceeded = calculator.calculate(inputWithEtops("ZSPD", "ZBAA", 60), ctx);
+        assertThat(exceeded.etops().enabled()).isTrue();
+        assertThat(exceeded.etops().withinLimit()).isFalse();
+        assertThat(exceeded.etops().maxDiversionTimeMin()).isGreaterThan(new BigDecimal("60.0"));
+        assertThat(exceeded.etops().criticalPoint()).isNotNull();
+        assertThat(exceeded.warnings()).filteredOn(w -> w.code().equals("ETOPS_LIMIT_EXCEEDED"))
+                .singleElement()
+                .extracting(Warning::severity).isEqualTo(WarningSeverity.ERROR);
+
+        CalculationResult relaxed = calculator.calculate(inputWithEtops("ZSPD", "ZBAA", 120), ctx);
+        assertThat(relaxed.etops().withinLimit()).isTrue();
+        assertThat(relaxed.etops().radiusNm()).isEqualByComparingTo("765.0");
+        assertThat(relaxed.warnings()).extracting(Warning::code).doesNotContain("ETOPS_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    void etopsWithoutSuitableAirportsFailsAssessment() {
+        Airport origin = airport("ZSPD", 0, 0, new Runway("18L", 1000));
+        Airport destination = airport("ZBAA", 1, 0, new Runway("18L", 1000));
+        CalculationContext ctx = new CalculationContext(
+                origin, destination,
+                Map.of("ZSPD", origin, "ZBAA", destination),
+                Map.of(), Map.of(), a320(), standardPolicy(), Map.of(), Map.of(), false, false);
+
+        CalculationResult result = calculator.calculate(inputWithEtops("ZSPD", "ZBAA", 60), ctx);
+
+        assertThat(result.etops().enabled()).isTrue();
+        assertThat(result.etops().suitableAirportCount()).isZero();
+        assertThat(result.etops().withinLimit()).isFalse();
+        assertThat(result.etops().maxDiversionDistanceNm()).isNull();
+        assertThat(result.etops().maxDiversionTimeMin()).isNull();
+        assertThat(result.etops().criticalPoint()).isNull();
+        assertThat(result.etops().alternates()).isEmpty();
+        assertThat(result.warnings()).filteredOn(w -> w.code().equals("ETOPS_LIMIT_EXCEEDED"))
+                .singleElement()
+                .extracting(Warning::severity).isEqualTo(WarningSeverity.ERROR);
+    }
+
+    @Test
+    void validationRejectsInvalidEtopsMinutes() {
+        CalculationContext ctx = context("ZSPD", "ZBAA", Map.of(), Map.of(), Map.of(), Map.of(), false, false);
+        for (int bad : List.of(30, 59, 371)) {
+            CalculationInput badEtops = new CalculationInput(
+                    "ZSPD", "ZBAA", "A320", "standard-jet", ETD, 0,
+                    new BigDecimal("30"), 33000, RouteMode.GREAT_CIRCLE, null, null, null, 0, bad);
+            assertThatThrownBy(() -> calculator.calculate(badEtops, ctx))
+                    .isInstanceOf(CalculationValidationException.class)
+                    .extracting("field").isEqualTo("etopsMinutes");
+        }
+    }
+
+    @Test
     void staleWeatherAndUnavailableNotamProduceWarnings() {
         CalculationResult result = calculator.calculate(
                 input("ZSPD", "ZBAA", RouteMode.GREAT_CIRCLE, null, null, 12000),
@@ -338,6 +499,23 @@ class FlightPlanCalculatorTest {
                                    String routeText, String alternateIcao, long payloadKg) {
         return new CalculationInput(origin, destination, "A320", "standard-jet", ETD, payloadKg,
                 new BigDecimal("30"), 33000, mode, routeText, alternateIcao, null, 0);
+    }
+
+    private CalculationInput inputWithEtops(String origin, String destination, int etopsMinutes) {
+        return new CalculationInput(origin, destination, "A320", "standard-jet", ETD, 12000,
+                new BigDecimal("30"), 33000, RouteMode.GREAT_CIRCLE, null, null, null, 0, etopsMinutes);
+    }
+
+    private CalculationContext contextWithCoordinates(String originIcao, double originLat, double originLon,
+                                                      String destinationIcao, double destinationLat,
+                                                      double destinationLon) {
+        Airport origin = airport(originIcao, originLat, originLon, new Runway("18L", 3800));
+        Airport destination = airport(destinationIcao, destinationLat, destinationLon,
+                new Runway("18L", 3800));
+        return new CalculationContext(
+                origin, destination,
+                Map.of(originIcao, origin, destinationIcao, destination),
+                Map.of(), Map.of(), a320(), standardPolicy(), Map.of(), Map.of(), false, false);
     }
 
     private CalculationContext context(String originIcao,
