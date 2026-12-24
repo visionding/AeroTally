@@ -19,6 +19,10 @@ import type {
   UserSummary,
   ApiKey,
   ApiKeyScope,
+  AuditLogEntry,
+  AuditLogPageResult,
+  AuditLogResult,
+  AuditLogSearchRequest,
   Webhook,
   WebhookEvent,
 } from '../generated/model';
@@ -86,6 +90,145 @@ const REFRESH_STORAGE_KEY = 'aerotally.mock.refresh';
 
 let refreshAccount: DemoAccount | null = null;
 let refreshMembershipId: string | null = null;
+
+const mockAuditLogs: AuditLogEntry[] = [
+  {
+    id: 'aud_5',
+    tenantId: 'tn_1',
+    tenantCode: 'demo',
+    tenantName: '云途航空',
+    actorId: 'usr_2',
+    actorEmail: 'admin@demo.aero',
+    actorName: '张运营',
+    action: 'team.invitation.created',
+    resourceType: 'team_invitation',
+    resourceId: 'inv_1',
+    result: 'SUCCESS',
+    traceId: TRACE_ID,
+    detail: { email: 'invitee@demo.aero', roleCode: 'DISPATCHER', emailDelivery: 'DISABLED' },
+    createdAt: '2026-12-24T02:42:00Z',
+  },
+  {
+    id: 'aud_4',
+    tenantId: 'tn_1',
+    tenantCode: 'demo',
+    tenantName: '云途航空',
+    actorId: 'usr_2',
+    actorEmail: 'admin@demo.aero',
+    actorName: '张运营',
+    action: 'login.success',
+    resourceType: 'user',
+    resourceId: 'usr_2',
+    result: 'SUCCESS',
+    traceId: TRACE_ID,
+    detail: { email: 'admin@demo.aero', tenantCode: 'demo', clientIp: '127.0.0.1', platformAdmin: false },
+    createdAt: '2026-12-24T02:30:00Z',
+  },
+  {
+    id: 'aud_3',
+    tenantId: 'tn_1',
+    tenantCode: 'demo',
+    tenantName: '云途航空',
+    actorId: 'usr_3',
+    actorEmail: 'dispatcher@demo.aero',
+    actorName: '李签派',
+    action: 'login.failure',
+    resourceType: 'user',
+    resourceId: 'usr_3',
+    result: 'FAILURE',
+    traceId: TRACE_ID,
+    detail: { email: 'dispatcher@demo.aero', clientIp: '10.20.30.40', reason: 'INVALID_CREDENTIALS' },
+    createdAt: '2026-12-23T15:12:00Z',
+  },
+  {
+    id: 'aud_2',
+    tenantId: 'tn_2',
+    tenantCode: 'north',
+    tenantName: '北域通航',
+    actorId: 'usr_5',
+    actorEmail: 'admin@north.aero',
+    actorName: '王管理',
+    action: 'login.success',
+    resourceType: 'user',
+    resourceId: 'usr_5',
+    result: 'SUCCESS',
+    traceId: TRACE_ID,
+    detail: { email: 'admin@north.aero', tenantCode: 'north', clientIp: '10.20.30.41', platformAdmin: false },
+    createdAt: '2026-12-23T08:10:00Z',
+  },
+  {
+    id: 'aud_1',
+    actorId: 'usr_1',
+    actorEmail: 'admin@aerotally.dev',
+    actorName: '平台管理员',
+    action: 'login.success',
+    resourceType: 'user',
+    resourceId: 'usr_1',
+    result: 'SUCCESS',
+    traceId: TRACE_ID,
+    detail: { email: 'admin@aerotally.dev', clientIp: '127.0.0.1', platformAdmin: true },
+    createdAt: '2026-12-22T01:00:00Z',
+  },
+];
+
+function auditCsvCell(value: string): string {
+  let text = value;
+  if (text && ['=', '+', '-', '@', '\t', '\r'].includes(text.charAt(0))) {
+    text = `'${text}`;
+  }
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+function filterMockAuditLogs(request: AuditLogSearchRequest): AuditLogEntry[] {
+  const actionPrefix = (request.actionPrefix ?? '').trim();
+  const resourceType = (request.resourceType ?? '').trim();
+  const actor = (request.actor ?? '').trim().toLowerCase();
+  const q = (request.q ?? '').trim().toLowerCase();
+  const from = request.from ? new Date(request.from).getTime() : null;
+  const to = request.to ? new Date(request.to).getTime() : null;
+  return mockAuditLogs
+    .filter((entry) => {
+      if (request.tenantId && entry.tenantId !== request.tenantId) return false;
+      if (actionPrefix && !entry.action.startsWith(actionPrefix)) return false;
+      if (resourceType && entry.resourceType !== resourceType) return false;
+      if (actor && (entry.actorEmail ?? '').toLowerCase() !== actor) return false;
+      const created = new Date(entry.createdAt).getTime();
+      if (from !== null && created < from) return false;
+      if (to !== null && created > to) return false;
+      if (q) {
+        const haystack = [
+          entry.action,
+          entry.resourceType,
+          entry.resourceId,
+          entry.traceId,
+          entry.actorEmail,
+          entry.actorName,
+          entry.tenantCode,
+          entry.tenantName,
+          JSON.stringify(entry.detail),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+}
+
+function authenticateAudit(request: Request): { me: MeResponse } | Response {
+  const found = findByAccessToken(bearer(request));
+  if (!found) {
+    return error(401, 'UNAUTHORIZED', '未认证或登录已失效');
+  }
+  const me = meFor(found.account, found.membership);
+  if (!me.permissions.includes('audit:read')) {
+    return error(403, 'FORBIDDEN', '缺少 audit:read 权限');
+  }
+  return { me };
+}
 
 function readStoredRefresh(): { email: string; membershipId: string | null } | null {
   if (typeof sessionStorage === 'undefined') return null;
@@ -1618,7 +1761,11 @@ export const handlers = [
     };
     mockTeamInvitations.push(invitation);
     return HttpResponse.json(
-      ok({ invitation: toMockInvitation(invitation), inviteToken: token }),
+      ok({
+        invitation: toMockInvitation(invitation),
+        inviteToken: token,
+        emailDelivery: 'DISABLED',
+      }),
     );
   }),
 
@@ -1638,6 +1785,102 @@ export const handlers = [
     if (effective !== 'PENDING') return error(409, 'CONFLICT', '仅待接受的邀请可以撤销');
     invitation.status = 'REVOKED';
     return HttpResponse.json(ok(toMockInvitation(invitation)));
+  }),
+
+
+  http.post('*/api/v1/audit-logs/search', async ({ request }) => {
+    const auth = authenticateAudit(request);
+    if (auth instanceof Response) return auth;
+    const body = (await request.json().catch(() => null)) as AuditLogSearchRequest | null;
+    if (!body) {
+      return validationError([{ field: 'request', message: '请求体不能为空' }]);
+    }
+    if (body.from && body.to && new Date(body.from).getTime() > new Date(body.to).getTime()) {
+      return validationError([{ field: 'from', message: '开始时间不能晚于结束时间' }]);
+    }
+    const page = body.page ?? 1;
+    const size = body.size ?? 20;
+    if (!Number.isInteger(page) || page < 1 || page > 10000) {
+      return validationError([{ field: 'page', message: 'page 必须为 1–10000 的整数' }]);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return validationError([{ field: 'size', message: 'size 必须为 1–100 的整数' }]);
+    }
+    let rows = filterMockAuditLogs(body);
+    if (!auth.me.user.platformAdmin) {
+      const ownTenant = auth.me.tenant?.id;
+      if (!ownTenant) return error(403, 'FORBIDDEN', '当前会话未绑定租户');
+      if (body.tenantId && body.tenantId !== ownTenant) {
+        return error(403, 'FORBIDDEN', '无权查看其他租户审计日志');
+      }
+      rows = rows.filter((entry) => entry.tenantId === ownTenant);
+    }
+    const items = rows.slice((page - 1) * size, page * size);
+    return HttpResponse.json<AuditLogPageResult>(
+      ok({ items, page, size, total: rows.length }),
+    );
+  }),
+
+  http.post('*/api/v1/audit-logs/export', async ({ request }) => {
+    const auth = authenticateAudit(request);
+    if (auth instanceof Response) return auth;
+    const body = (await request.json().catch(() => null)) as AuditLogSearchRequest | null;
+    if (!body) {
+      return validationError([{ field: 'request', message: '请求体不能为空' }]);
+    }
+    let rows = filterMockAuditLogs(body);
+    if (!auth.me.user.platformAdmin) {
+      const ownTenant = auth.me.tenant?.id;
+      if (!ownTenant) return error(403, 'FORBIDDEN', '当前会话未绑定租户');
+      if (body.tenantId && body.tenantId !== ownTenant) {
+        return error(403, 'FORBIDDEN', '无权查看其他租户审计日志');
+      }
+      rows = rows.filter((entry) => entry.tenantId === ownTenant);
+    }
+    const lines = [
+      '时间(UTC),租户标识,租户标识码,租户名称,操作人邮箱,操作人姓名,动作,资源类型,资源ID,结果,traceId,详情',
+      ...rows.map((entry) =>
+        [
+          entry.createdAt,
+          entry.tenantId ?? '',
+          entry.tenantCode ?? '',
+          entry.tenantName ?? '',
+          entry.actorEmail ?? '',
+          entry.actorName ?? '',
+          entry.action,
+          entry.resourceType ?? '',
+          entry.resourceId ?? '',
+          entry.result,
+          entry.traceId ?? '',
+          JSON.stringify(entry.detail),
+        ]
+          .map((cell) => auditCsvCell(String(cell)))
+          .join(','),
+      ),
+    ];
+    const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+    return new HttpResponse(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv;charset=UTF-8',
+        'Content-Disposition': 'attachment; filename="audit-logs-mock.csv"',
+      },
+    });
+  }),
+
+  http.get('*/api/v1/audit-logs/:id', ({ request, params }) => {
+    const auth = authenticateAudit(request);
+    if (auth instanceof Response) return auth;
+    const id = String(params.id ?? '');
+    if (!/^aud_[1-9][0-9]*$/.test(id)) {
+      return validationError([{ field: 'id', message: '审计日志标识格式无效' }]);
+    }
+    const entry = mockAuditLogs.find((item) => item.id === id);
+    if (!entry) return error(404, 'NOT_FOUND', '审计日志不存在');
+    if (!auth.me.user.platformAdmin && entry.tenantId !== auth.me.tenant?.id) {
+      return error(404, 'NOT_FOUND', '审计日志不存在');
+    }
+    return HttpResponse.json<AuditLogResult>(ok(entry));
   }),
 
   http.get('*/api/v1/subscription', ({ request }) => {
