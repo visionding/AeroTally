@@ -21,7 +21,7 @@
 | 角色码 | 端 | 说明 |
 | --- | --- | --- |
 | `PLATFORM_ADMIN` | 管理后台 | 平台运营：租户/套餐/平台用户/航空基础数据/运行监控/审计 |
-| `TENANT_ADMIN` | SaaS | 租户内最高权限：团队、机队、飞行计划、订阅查看 |
+| `TENANT_ADMIN` | SaaS | 租户内最高权限：团队、机队、飞行计划、订阅查看与演示套餐切换 |
 | `DISPATCHER` | SaaS | 签派员：飞行计划创建/计算/导出，机队与基础数据只读 |
 | `VIEWER` | SaaS | 只读：查看计划、机队、基础数据 |
 | `API_CLIENT`（P1） | OpenAPI | 集成方 API Key；按 Key 的 scopes 受限 |
@@ -39,7 +39,8 @@
 | `fleet:write` | 新增/编辑/停用机号 |
 | `team:read` | 查看团队成员 |
 | `team:manage` | 添加/改角色/启停成员 |
-| `subscription:read` | 查看订阅、额度与用量 |
+| `subscription:read` | 查看订阅、额度、用量与套餐目录 |
+| `subscription:manage`（P2） | 创建演示订阅订单并模拟支付（租户管理员） |
 | `navdata:read` | 只读浏览机场/航路/航路点/机型/燃油政策 |
 | `navdata:write` | 管理航空基础数据、AIRAC、机型与燃油模板 |
 | `tenant:manage` | 管理租户、套餐、订阅、平台用户（管理后台） |
@@ -62,6 +63,7 @@
 | `team:read` | — | ✓ | — | — |
 | `team:manage` | — | ✓ | — | — |
 | `subscription:read` | — | ✓ | — | — |
+| `subscription:manage` | — | ✓ | — | — |
 | `navdata:read` | — | ✓ | ✓ | ✓ |
 | `navdata:write` | ✓ | — | — | — |
 | `tenant:manage` | ✓ | — | — | — |
@@ -82,7 +84,8 @@
 
 | 路由 | 页面 | 进入权限 | 优先级 |
 | --- | --- | --- | --- |
-| `/login` | 登录 | 公开 | P0 |
+| `/login` | 登录（含可选企业 SSO） | 公开 | P0 |
+| `/sso/callback` | 企业 SSO 回调（换取会话） | 公开 / sso_ticket Cookie | P2 |
 | `/select-tenant` | 租户选择（登录流程内） | 公开 / selectionToken | P0 |
 | `/workspace` | 工作台 | 登录 | P0 |
 | `/plans` | 计划库 | `flightplan:read` | P0 |
@@ -146,6 +149,13 @@
   5. 退出：`POST /api/v1/auth/logout`，清理内存 access 并回 `/login`。
 - **错误**：401 `INVALID_CREDENTIALS`（行内提示）、423 `ACCOUNT_LOCKED`（显示锁定分钟）、403 `TENANT_DISABLED`（提示联系管理员）、429（稍后重试）。
 - **状态**：提交中禁用按钮；行内错误；已锁定时倒计时提示。
+- **企业 SSO（P2，可选）**：
+  - 登录页加载 `GET /api/v1/auth/sso/providers`；仅在配置了可用 OIDC Provider 时显示「或使用企业单点登录」分组与各 Provider 按钮，未配置时完全隐藏。
+  - 点击按钮调用 `GET /api/v1/auth/sso/{providerCode}/start`，浏览器跳转到返回的 `authorizationUrl`（授权码 + PKCE S256 + state + nonce）。
+  - IdP 回调 `GET /api/v1/auth/sso/{providerCode}/callback` 由 iam 处理：校验 state 并一次性消费 → 用授权码 + code_verifier 换取 token → 通过 Provider JWKS 校验 ID Token 签名、issuer、audience、nonce 与 `email_verified` → 写入短时单次 `sso_ticket` HttpOnly Cookie → 302 到 `/sso/callback`。
+  - 回调页调用 `POST /api/v1/auth/sso/exchange` 消费 ticket 换取与密码登录一致的 `LoginResult`（单租户直接进入会话；多租户进入租户选择）；成功跳 `/workspace`，失败展示错误并可返回登录。
+  - SSO 不自动开通账号：ID Token 中已验证邮箱必须对应一个启用中的本地用户，否则返回 403（审计 `login.failure` / `SSO_ACCOUNT_UNAVAILABLE`）；登录成功审计含 `authMethod=SSO` 与 `provider`。
+  - 回调失败统一 302 到 `/sso/callback?ssoError=<code>`（如 `UNAUTHORIZED`、`FORBIDDEN`、`TENANT_DISABLED`、`SERVICE_UNAVAILABLE`），由登录页映射为行内提示。
 
 ### 3.2 工作台 `/workspace`
 
@@ -271,10 +281,12 @@
 ### 3.10 订阅与用量 `/subscription`
 
 - **当前套餐卡**：planName、status、当前周期（start/end）、`calcQuotaMonthly`、`calcUsed`、进度条（≥80% 警告色）、功能 badges。
+- **套餐目录（演示支付，P2）**：展示启用中的套餐（名称、价格、月度计算配额、功能标签、当前套餐标记）；`subscription:manage` 可点击「选择并演示支付」→ 二次确认 → 创建演示订单并模拟支付成功，立即切换租户当前套餐（保留本期已用计算次数，新周期为支付时刻起 1 个月）；无权限时仅展示提示。页面明确标注「本系统不接入真实支付渠道」。
+- **最近订单**：租户管理员可见最近订单（订单号、套餐、金额、状态、创建时间）。
 - **用量明细表**：日期、动作、关联对象（planNo/jobId）、次数、状态；默认本月；日期范围筛选 + 分页。
-- **接口**：`GET /api/v1/subscription`、`GET /api/v1/subscription/usage`。
-- **权限**：`subscription:read`。
-- **状态**：配额超限提示联系租户管理员升级套餐；无用量记录空态。
+- **接口**：`GET /api/v1/subscription`、`GET /api/v1/subscription/usage`、`GET /api/v1/subscription-plans`、`GET/POST /api/v1/subscription/orders`、`POST /api/v1/subscription/orders/{orderNo}/pay`。
+- **权限**：`subscription:read`；套餐切换与订单管理需 `subscription:manage`。
+- **状态**：配额超限提示联系租户管理员升级套餐；无用量记录空态；套餐目录加载/错误/空态；演示支付失败行内提示 + toast。
 
 ### 3.11 开发者 `/developer`（P1）
 
@@ -455,6 +467,10 @@ stateDiagram-v2
 | `POST /api/v1/auth/select-tenant` | selectionToken | 租户选择 | 用租户选择凭证换取正式 access（轮换 refresh） |
 | `POST /api/v1/auth/refresh` | Refresh Cookie | 全局 | 旋转 refresh、返回新 access |
 | `POST /api/v1/auth/logout` | 已登录 | 顶栏退出 | 吊销当前 jti、清除 refresh cookie |
+| `GET /api/v1/auth/sso/providers` | 公开 | SaaS 登录 | 已启用 SSO Provider 公开元数据（code/name），未配置返回空列表 |
+| `GET /api/v1/auth/sso/{providerCode}/start` | 公开 | SaaS 登录 | 生成 state/nonce/PKCE，返回 `authorizationUrl` |
+| `GET /api/v1/auth/sso/{providerCode}/callback` | 公开 | IdP 回调 | 校验 state、换取并验证 ID Token，写单次 `sso_ticket` Cookie，302 到前端 `/sso/callback`；失败 302 带 `ssoError` |
+| `POST /api/v1/auth/sso/exchange` | `sso_ticket` Cookie | SaaS 登录回调页 | 消费 ticket 换取正式会话或租户选择（与密码登录返回结构一致） |
 | `GET /api/v1/me` | 已登录 | 全局 | 用户、租户、角色、权限、功能开关 |
 | `GET /api/v1/workspace/summary` | 已登录 | SaaS 工作台 | 最近计划、用量、计数、通知 |
 | `GET /api/v1/roles` | 已登录 | 团队/用户页 | 角色与权限列表（可选 `scope`） |
@@ -466,7 +482,10 @@ stateDiagram-v2
 | `PATCH /api/v1/team/members/{id}` | `team:manage` | SaaS 团队 | 改角色 / 启停（保留至少一名 TENANT_ADMIN） |
 | `GET /api/v1/subscription` | `subscription:read` | SaaS 订阅 | 当前套餐、额度、周期、features |
 | `GET /api/v1/subscription/usage` | `subscription:read` | SaaS 订阅 | 用量明细（from/to/page/size） |
-| `GET /api/v1/subscription-plans` | `subscription:read` 或 `tenant:manage` | SaaS 订阅 / Admin 套餐 | 套餐列表 |
+| `GET /api/v1/subscription-plans` | `subscription:read` 或 `tenant:manage` | SaaS 订阅 / Admin 套餐 | 套餐列表（SaaS 目录仅返回 ACTIVE） |
+| `GET /api/v1/subscription/orders` | `subscription:read` | SaaS 订阅 | 当前租户最近 20 条订阅订单 |
+| `POST /api/v1/subscription/orders` | `subscription:manage` | SaaS 订阅 | 创建演示订单（PENDING，DEMO，金额取套餐价） |
+| `POST /api/v1/subscription/orders/{orderNo}/pay` | `subscription:manage` | SaaS 订阅 | 演示支付：幂等标记 PAID 并切换租户订阅 |
 | `POST /api/v1/subscription-plans` | `tenant:manage` | Admin 套餐 | 新建套餐 |
 | `PATCH /api/v1/subscription-plans/{id}` | `tenant:manage` | Admin 套餐 | 编辑套餐 |
 | `GET /api/v1/subscriptions` | `tenant:manage` | Admin 订阅记录 | 订阅记录分页（tenantId/status） |
@@ -678,6 +697,8 @@ stateDiagram-v2
 | `PLATFORM_ADMIN_REQUIRED` | 403 | 非平台管理员登录管理后台 | 清除 token，提示无权限 |
 | `ACCOUNT_LOCKED` | 423 | 登录失败次数超限 | 显示锁定剩余分钟 |
 | `TENANT_DISABLED` | 403 | 租户被停用 | 提示联系平台管理员 |
+| `SSO_ACCOUNT_UNAVAILABLE`（审计动作） | 403 | SSO 已验证邮箱无启用中的本地账号 | 登录页提示联系管理员开通账号 |
+| `ssoError`（回调查询参数） | 302 | SSO 回调失败，值为 `UNAUTHORIZED` / `FORBIDDEN` / `TENANT_DISABLED` / `SERVICE_UNAVAILABLE` | 登录页按 code 映射为行内提示 |
 | `TENANT_SELECTION_REQUIRED` | 200 data 标志 | 登录命中多租户且未指定 | 跳租户选择 |
 | `NOT_FOUND` | 404 | 资源不存在或跨租户访问 | 统一「不存在或无权访问」 |
 | `CONFLICT` | 409 | 唯一冲突/乐观锁版本不匹配 | 刷新后重试 |
@@ -748,11 +769,11 @@ stateDiagram-v2
 | --- | --- |
 | **P0** | 两端登录/权限、工作台、计划库、新建向导、计划详情（地图/分段/燃油/重量/备降/气象/版本历史/OFP）、机队、基础数据浏览、团队、订阅用量；管理后台仪表盘、租户、套餐、平台用户、航空数据（含 AIRAC 导入发布）、机型/燃油模板、运行监控、审计日志 |
 | **P1** | 计划对比、编辑草稿、异步批量计算与任务状态、API Key/Webhook、系统配置、监控自动刷新、API 用量分时、版本查看快照（如 P0 未含） |
-| **P2** | SSO/OIDC、邮件邀请、真实气象/NOTAM 供应商接入、SSO、支付、ETOPS/4D 航迹、通知中心、Webhook 测试发送、审计导出 |
+| **P2** | SSO/OIDC（可选 OIDC Provider）、演示级支付（订阅订单 + 模拟支付）、邮件邀请、真实气象/NOTAM 供应商接入、ETOPS/4D 航迹、通知中心、Webhook 测试发送、审计导出 |
 
 ### 10.2 待确认
 
-1. 租户开通成员初始密码 vs 邮件邀请（当前演示默认一次性展示初始密码，邮件邀请 P2）。
+1. 租户开通成员当前默认一次性展示初始密码；已支持邮件邀请（SMTP 未启用时展示一次性邀请链接）。
 2. 计划对比是否本期做（默认 P1）。P0 航路不自动寻路，文法已写入主文档 §6.2。
 3. 天气/NOTAM 真实源与数据合规（见主文档附录 B）。
 4. 权限变更默认在 refresh 后生效；禁用用户已经会递增 `ver` 使旧 access 失效。

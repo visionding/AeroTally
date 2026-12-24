@@ -75,7 +75,7 @@
 - 不做适航级精度：算法为演示级简化模型（轨迹、性能、燃油），不用于真实签派放行。
 - 不接入真实商业数据（ARINC 424、真实气象/NOTAM 商业源）；以合规的样例数据 + Provider 适配层替代。
 - 不追求覆盖 Lido/Flight 全部能力（如完整 ETOPS、极地运行、动态 CB/火山灰等）。
-- 不做真实支付；套餐与用量只做演示级计量。
+- 不做真实支付；套餐与用量只做演示级计量（提供演示订阅订单与模拟支付，不接入任何支付渠道）。
 
 ---
 
@@ -117,7 +117,7 @@
 | 载重与平衡 | 业载、ZFW、TOW/LW、CG 包线 | **P0** 重量限制 + 简化 CG 校验 |
 | 签派放行与 OFP | 放行单、简报包、PDF/打印、版本对比 | **P0** OFP 预览 + PDF 导出 + 版本对比 |
 | 4D 航迹 | 4D Trajectory、运行监控 | P2 |
-| 多租户 SaaS | 租户、订阅、额度、API Key、SSO | **P0** 租户/RBAC/额度/API Key；P2 SSO 与计费对接 |
+| 多租户 SaaS | 租户、订阅、额度、API Key、SSO | **P0** 租户/RBAC/额度/API Key；P2 可选 OIDC SSO 与演示级订阅订单/模拟支付（不接真实支付渠道） |
 | 系统管理 | 用户权限、AIRAC 周期、基础数据、审计、监控 | **P0** 全量覆盖（Demo 级数据） |
 
 ### 3.2 SaaS 云服务功能清单
@@ -157,7 +157,7 @@
 
 - **P0**：§3.2 / §3.3 中标记为 P0 的全部功能。
 - **P1**：API Key / Webhook、计划对比、系统参数。若时间允许再实现。
-- **P2**：SSO、真实气象/NOTAM 源、ETOPS、4D 航迹、通知中心、真实计费。
+- **P2**：可选 OIDC SSO、真实气象/NOTAM 源、ETOPS、4D 航迹、通知中心、演示级订阅订单/模拟支付（真实计费网关仍不做）。
 - 演示数据：约 30 个机场（含中国及周边主要机场 + 若干备降场）、80 条航路、300 个航路点、5 种机型模板、3 套燃油政策、2 个演示租户。数据全部为**样例/公开基础信息**，不含受版权保护的商业航行数据。
 
 ### 3.5 非功能需求
@@ -356,6 +356,7 @@ erDiagram
 | 租户/计费 | `tenant` | id, code, name, status, created_at |
 | | `subscription_plan` | id, code, name, features(JSONB), calc_quota, price_cents, status |
 | | `tenant_subscription` | tenant_id, plan_id, starts_at, ends_at, used_calc_count, status |
+| | `subscription_order` | id, order_no, tenant_id, user_id, plan_id, amount_cents, currency, status, payment_provider, created_at, paid_at |
 | | `plan_entitlement` | plan_id, feature_code, enabled, limit_value |
 | | `api_key` (P1) | id, tenant_id, name, key_hash, scopes, expires_at, last_used_at |
 | IAM | `user_account` | id, tenant_id(nullable for platform admin), email, password_hash, display_name, status, is_platform_admin |
@@ -600,7 +601,8 @@ sequenceDiagram
   - **取舍**：shadcn/ui 不提供成品业务表格与复杂表单，需要组装（TanStack Table + 模式化封装）；换来的是 100% 可控的视觉语言。用 `npx shadcn@latest add` 与自有 `components/ui` 扩展减少重复。
   - **回退**：若排期吃紧，可回退 **Ant Design 5 + Token + Tailwind**（出活最快，但品牌辨识度受限）；Arco 为中间选项。M1 前最终确认（附录 B）。
 - **页面结构**：
-  - `/login` 登录 / 租户选择
+  - `/login` 登录 / 租户选择（配置 OIDC Provider 时显示企业单点登录入口）
+  - `/sso/callback` 企业 SSO 回调（换取会话 / 租户选择）
   - `/workspace` 工作台（最近计划、用量、快捷新建）
   - `/plans` 计划库（筛选、状态、搜索）
   - `/plans/new` 新建计划（分步：基本信息 → 机型与载重 → 燃油政策 → 备降/航路 → 计算）
@@ -608,7 +610,7 @@ sequenceDiagram
   - `/fleet` 机队与性能档案
   - `/navdata` 基础数据只读浏览
   - `/team` 团队与角色
-  - `/subscription` 订阅与用量
+  - `/subscription` 订阅与用量（当前套餐、用量、套餐目录、演示订单/模拟支付）
   - `/developer` API Key / Webhook / 文档入口（P1）
 - **视觉与交互**：
   - 主题：航图/仪表语义；色板 `ink #0B1220 / slate #111A2C / sky #38BDF8 / amber #F59E0B / mint #34D399`；数字使用等宽字体（tabular-nums）；亮/暗双主题由 Token 驱动。
