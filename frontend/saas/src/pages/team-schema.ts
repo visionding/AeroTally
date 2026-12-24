@@ -38,3 +38,25 @@ export const defaultAddTeamMemberValues: AddTeamMemberFormValues = {
   displayName: '',
   roleCode: 'DISPATCHER',
 };
+
+export const acceptInvitationSchema = z
+  .object({
+    password: z
+      .string()
+      .min(8, '密码长度需为 8–128 个字符')
+      .max(128, '密码长度需为 8–128 个字符')
+      .regex(/[A-Za-z]/, '密码需同时包含字母与数字')
+      .regex(/[0-9]/, '密码需同时包含字母与数字'),
+    confirmPassword: z.string().min(1, '请再次输入密码'),
+  })
+  .refine((values) => values.password === values.confirmPassword, {
+    path: ['confirmPassword'],
+    message: '两次输入的密码不一致',
+  });
+
+export type AcceptInvitationFormValues = z.infer<typeof acceptInvitationSchema>;
+
+export const defaultAcceptInvitationValues: AcceptInvitationFormValues = {
+  password: '',
+  confirmPassword: '',
+};
