@@ -123,6 +123,23 @@ public class JwtService {
         return sign(builder.build());
     }
 
+    /**
+     * Issues a short-lived token for a tenant API key. Permissions are restricted to the key's scopes.
+     */
+    public String issueApiKeyToken(UserAccount user, MembershipView membership, List<String> scopes) {
+        Instant now = Instant.now();
+        Instant expiresAt = now.plus(properties.getAccessTtl());
+        JWTClaimsSet claims = baseClaims(String.valueOf(user.getId()), now, expiresAt, properties.getAudience())
+                .claim(JwtClaims.TOKEN_VERSION, user.getTokenVersion() == null ? 1 : user.getTokenVersion())
+                .claim(JwtClaims.PLATFORM_ADMIN, false)
+                .claim(JwtClaims.TENANT_ID, membership.getTenantId())
+                .claim(JwtClaims.TENANT_CODE, membership.getTenantCode())
+                .claim(JwtClaims.ROLES, List.of("API_CLIENT"))
+                .claim(JwtClaims.PERMISSIONS, scopes)
+                .build();
+        return sign(claims);
+    }
+
     public SelectionToken issueSelectionToken(long userId, List<Long> membershipIds) {
         Instant now = Instant.now();
         Instant expiresAt = now.plus(properties.getSelectionTtl());
