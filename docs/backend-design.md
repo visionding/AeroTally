@@ -362,6 +362,14 @@ flowchart LR
 - **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加 4 个写操作 mock，复用与后端一致的校验/排序/冲突规则并原地更新 `MOCK_AIRCRAFT_TYPES` / `MOCK_FUEL_POLICIES`；同时将 `GET /api/v1/aircraft-types`、`GET /api/v1/fuel-policies` 改为 `authenticateNavdata`，允许无租户上下文的平台管理员读取列表。
 - **测试**：`NavdataAdminApiTest` 新增 `aircraftTypesCanBeCreatedUpdatedAndValidated` 与 `fuelPoliciesCanBeCreatedUpdatedAndValidated`，覆盖创建 201、重复 409、重量顺序 400、更新保留 id、改码冲突 409、404、`taxiMin` 缺省回落 15 及字段范围校验，并扩展 `writeEndpointsRequireNavdataWriteAuthority` 覆盖新增写接口的 403。
 
+### 4.13 RocketMQ 事务性 Outbox 与审计事件消费（M4）
+
+- **发件箱表**：flightplan-service `V4__outbox_event.sql`（PG/H2 同步）新增 `outbox_event(id, event_id UNIQUE, tenant_id, aggregate_type, aggregate_id, event_type, topic, payload, status, retry_count, next_attempt_at, locked_at, created_at, sent_at)` 与 `(status, next_attempt_at)` 索引；PG `payload` 为 `JSONB`，H2 为 `TEXT`。
+- **生产端**（`OutboxService`）：与业务状态变更处于同一本地事务，写入 `at-audit-event` 信封 `{eventId, event, occurredAt, tenantId, actorId, data:{action, resourceType, resourceId, result, detail, traceId}}`（ID 使用 `tn_` / `usr_` 公共标识）。`FlightPlanService` 在创建（草稿/计算）、编辑草稿、重算、导出 OFP、删除草稿与归档计划成功时入队 `flightplan.created|updated|calculated|recalculated|exported|deleted|archived`。`at-plan-calculated` Webhook 事件仍沿用已有直发通道。
+- **中继**（`OutboxRelay`，`@Scheduled` 默认 2s 轮询，`aerotally.outbox.*` 可配 batch-size=50、max-attempts=5、base-backoff-seconds=5、stale-lock-seconds=300）：批量读取到期 `PENDING` 行，逐条以 `UPDATE ... WHERE status='PENDING'` 原子认领为 `SENDING` 后发布，成功置 `SENT` 并记录 `sent_at`；失败按指数退避（上限 300s）回到 `PENDING`，达到最大次数置 `FAILED`；启动/轮询时回收超时 `SENDING` 锁。投递语义为至少一次，消费端按 `eventId` 幂等。
+- **消费端**（`AuditEventHandler` + `AuditEventConsumer`）：`@Profile("!memory")` 的 RocketMQ 监听 `at-audit-event`，消费组 `${aerotally.audit.consumer-group:at-iam-audit}`；解析信封并调用 `AuditLogService.recordEvent` 写入 `audit_log`，`V11__audit_event_id.sql`（PG/H2 同步）增加 `event_id` 与唯一索引 `uq_audit_log_event_id` 实现数据库级幂等（重复消息忽略，非法 JSON/标识告警后确认，数据库异常上抛触发 RocketMQ 重试）。登录与 IAM 自身审计仍直接落库（`event_id` 为空）。
+- **测试**：`OutboxRelayTest` 覆盖发布并置 `SENT`、发布失败退避重试直至 `FAILED`、超时 `SENDING` 锁回收；`FlightPlanApiTest` 校验计算计划会写入 `flightplan.calculated` 审计 outbox 信封；`IamAuditApiTest` 校验审计事件幂等落库与非法消息忽略；`H2MigrationTest` 迁移数更新为 11/13。
+
 ---
 
 ## 5. 高并发计划计算
