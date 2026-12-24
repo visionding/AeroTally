@@ -2,8 +2,9 @@ openapi: 3.0.3
 info:
   title: AeroTally Aero Info API
   description: |
-    航筹 AeroTally 气象与 NOTAM 契约。M2 提供确定性的 Mock provider，
-    所有结果带 source/stale 标记，并明确为演示数据。
+    航筹 AeroTally 气象与 NOTAM 契约。默认提供确定性的 Mock provider，可通过
+    aero-info-service 配置启用可选的 NOAA AWC（METAR/TAF）与 FAA NOTAM 适配器。
+    所有结果带 source/stale 标记；source 取值包括 MOCK、NOAA_AWC、FAA_NOTAM、MOCK_FALLBACK。
     统一响应：成功 `{ code, message, data, traceId }`；失败 `{ code, message, details, traceId }`。
   version: 0.1.0
 servers:
