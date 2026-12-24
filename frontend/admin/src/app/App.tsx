@@ -5,6 +5,12 @@ import { useAuthStore, restoreSession } from '@/app/auth';
 import { AuditPage } from '@/pages/AuditPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { LoginPage } from '@/pages/LoginPage';
+import { MonitorPage } from '@/pages/MonitorPage';
+import { NavdataPage } from '@/pages/NavdataPage';
+import { SubscriptionPlansPage } from '@/pages/SubscriptionPlansPage';
+import { TenantDetailPage } from '@/pages/TenantDetailPage';
+import { TenantsPage } from '@/pages/TenantsPage';
+import { UsersPage } from '@/pages/UsersPage';
 
 function ProtectedRoute({ children }: { children: JSX.Element }): JSX.Element {
   const status = useAuthStore((state) => state.status);
@@ -43,10 +49,58 @@ export function App(): JSX.Element {
         }
       />
       <Route
+        path="/monitor"
+        element={
+          <ProtectedRoute>
+            <MonitorPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/navdata"
+        element={
+          <ProtectedRoute>
+            <NavdataPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/audit"
         element={
           <ProtectedRoute>
             <AuditPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenants"
+        element={
+          <ProtectedRoute>
+            <TenantsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tenants/:id"
+        element={
+          <ProtectedRoute>
+            <TenantDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/subscription-plans"
+        element={
+          <ProtectedRoute>
+            <SubscriptionPlansPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/users"
+        element={
+          <ProtectedRoute>
+            <UsersPage />
           </ProtectedRoute>
         }
       />
