@@ -15,6 +15,7 @@ import com.aerotally.flightplan.client.AeroInfoClient;
 import com.aerotally.flightplan.client.NavdataClient;
 import com.aerotally.flightplan.domain.mapper.AircraftRegistrationMapper;
 import com.aerotally.flightplan.generated.model.FlightPlanInput;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +47,7 @@ class CalculationServiceTest {
     private final NavdataClient navdataClient = mock(NavdataClient.class);
     private final AeroInfoClient aeroInfoClient = mock(AeroInfoClient.class);
     private final AircraftRegistrationMapper registrationMapper = mock(AircraftRegistrationMapper.class);
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final ExecutorService pool = Executors.newFixedThreadPool(3);
 
     @AfterEach
@@ -70,9 +72,14 @@ class CalculationServiceTest {
     }
 
     private CalculationService service(int permits, long waitMs) {
+        return service(permits, waitMs, 8000L);
+    }
+
+    private CalculationService service(int permits, long waitMs, long singleFlightTimeoutMs) {
         when(aeroInfoClient.fetchBriefing(anyList(), anyList(), anyInt(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(null);
-        return new CalculationService(navdataClient, aeroInfoClient, registrationMapper, permits, waitMs);
+        return new CalculationService(navdataClient, aeroInfoClient, registrationMapper, objectMapper,
+                permits, waitMs, singleFlightTimeoutMs);
     }
 
     @Test
@@ -99,7 +106,11 @@ class CalculationServiceTest {
 
         CalculationService.PreparedCalculation one = first.get(5, TimeUnit.SECONDS);
         CalculationService.PreparedCalculation two = second.get(5, TimeUnit.SECONDS);
-        assertThat(one).isSameAs(two);
+        assertThat(one).isNotSameAs(two);
+        assertThat(one.result()).isNotSameAs(two.result());
+        assertThat(one.result().getSummary().getDistanceNm())
+                .isEqualByComparingTo(two.result().getSummary().getDistanceNm());
+        assertThat(two.result().getMeta().getNavdataCycle()).isEqualTo(one.result().getMeta().getNavdataCycle());
         verify(navdataClient, times(1)).fetchContext(eq("ZSPD"), eq("ZBAA"), eq("A320"),
                 eq("standard-jet"), anyList());
     }
@@ -144,6 +155,46 @@ class CalculationServiceTest {
         CalculationService.PreparedCalculation retried = calculationService.prepare(input(12000), 1L);
         assertThat(retried.result().getSummary()).isNotNull();
         verify(navdataClient, times(2)).fetchContext(anyString(), anyString(), anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void followerWaitIsBoundedAndReturnsCalcBusy() throws Exception {
+        CountDownLatch fetchEntered = new CountDownLatch(1);
+        CountDownLatch releaseFetch = new CountDownLatch(1);
+        when(navdataClient.fetchContext(anyString(), anyString(), anyString(), anyString(), anyList()))
+                .thenAnswer(invocation -> {
+                    fetchEntered.countDown();
+                    assertThat(releaseFetch.await(5, TimeUnit.SECONDS)).isTrue();
+                    return navdataContext();
+                });
+        CalculationService calculationService = service(4, 0, 150L);
+        FlightPlanInput request = input(12000);
+
+        Future<CalculationService.PreparedCalculation> first =
+                pool.submit(() -> calculationService.prepare(request, 1L));
+        assertThat(fetchEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            assertThatThrownBy(() -> calculationService.prepare(request, 1L))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CALC_BUSY));
+        } finally {
+            releaseFetch.countDown();
+        }
+        assertThat(first.get(5, TimeUnit.SECONDS)).isNotNull();
+    }
+
+    @Test
+    void withVersionReturnsIndependentCopy() {
+        when(navdataClient.fetchContext(anyString(), anyString(), anyString(), anyString(), anyList()))
+                .thenReturn(navdataContext());
+        CalculationService calculationService = service(2, 0);
+        CalculationService.PreparedCalculation prepared = calculationService.prepare(input(12000), 1L);
+
+        var versioned = calculationService.withVersion(prepared.result(), 3);
+
+        assertThat(versioned).isNotSameAs(prepared.result());
+        assertThat(versioned.getMeta().getVersion()).isEqualTo(3);
+        assertThat(prepared.result().getMeta().getVersion()).isNull();
     }
 
     @Test
