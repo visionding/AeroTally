@@ -6,6 +6,7 @@ import com.aerotally.aeroinfo.generated.model.NotamPage;
 import com.aerotally.aeroinfo.generated.model.NotamPageResult;
 import com.aerotally.aeroinfo.notam.NotamProvider;
 import com.aerotally.aeroinfo.notam.NotamRecord;
+import com.aerotally.aeroinfo.ops.SyncRunTracker;
 import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.trace.TraceContext;
 import org.springframework.http.ResponseEntity;
@@ -24,9 +25,11 @@ public class NotamController implements NotamsApi {
     private static final List<String> DEFAULT_STATIONS = List.of("ZSPD", "ZBAA", "ZGGG", "ZUUU", "ZUCK");
 
     private final NotamProvider notamProvider;
+    private final SyncRunTracker syncRunTracker;
 
-    public NotamController(NotamProvider notamProvider) {
+    public NotamController(NotamProvider notamProvider, SyncRunTracker syncRunTracker) {
         this.notamProvider = notamProvider;
+        this.syncRunTracker = syncRunTracker;
     }
 
     @Override
@@ -46,7 +49,8 @@ public class NotamController implements NotamsApi {
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.HOURS);
         List<String> stations = airport == null ? DEFAULT_STATIONS : List.of(airport);
-        List<NotamRecord> all = notamProvider.forStations(stations, now, now.plus(24, ChronoUnit.HOURS));
+        List<NotamRecord> all = syncRunTracker.track("NOTAM", notamProvider.source(),
+                () -> notamProvider.forStations(stations, now, now.plus(24, ChronoUnit.HOURS)), List::size);
         long offset = (long) (pageNo - 1) * pageSize;
         int from = (int) Math.min(offset, all.size());
         int to = (int) Math.min((long) from + pageSize, all.size());
