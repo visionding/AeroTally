@@ -62,6 +62,48 @@ class NavdataApiTest {
 
     @Test
     @WithMockUser(authorities = "navdata:read")
+    void airwaysAndWaypointsCanBeSearchedAndRead() throws Exception {
+        mockMvc.perform(get("/api/v1/airways").param("q", "A593"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value("aw_1"))
+                .andExpect(jsonPath("$.data.items[0].designator").value("A593"))
+                .andExpect(jsonPath("$.data.items[0].segmentCount").value(2));
+
+        mockMvc.perform(get("/api/v1/airways/aw_1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value("aw_1"))
+                .andExpect(jsonPath("$.data.segments", hasSize(2)))
+                .andExpect(jsonPath("$.data.segments[0].fromIdent").value("ZSPD"))
+                .andExpect(jsonPath("$.data.segments[0].toIdent").value("PUD"));
+
+        mockMvc.perform(get("/api/v1/airways/aw_999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        mockMvc.perform(get("/api/v1/airways/not-an-airway"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(get("/api/v1/waypoints").param("q", "PUD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].ident").value("PUD"))
+                .andExpect(jsonPath("$.data.items[0].type").value("FIX"));
+
+        mockMvc.perform(get("/api/v1/waypoints").param("page", "1").param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.size").value(10))
+                .andExpect(jsonPath("$.data.items", hasSize(10)));
+
+        mockMvc.perform(get("/api/v1/waypoints").param("page", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
     void aircraftTypesFuelPoliciesAndCycleAreAvailable() throws Exception {
         mockMvc.perform(get("/api/v1/aircraft-types"))
                 .andExpect(status().isOk())

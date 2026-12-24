@@ -2,6 +2,7 @@ package com.aerotally.navdata.service;
 
 import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.error.ErrorCode;
+import com.aerotally.common.core.id.PublicId;
 import com.aerotally.navdata.domain.entity.AircraftTypeEntity;
 import com.aerotally.navdata.domain.entity.AirportEntity;
 import com.aerotally.navdata.domain.entity.AirwayEntity;
@@ -24,7 +25,10 @@ import com.aerotally.navdata.generated.model.AirportDetail;
 import com.aerotally.navdata.generated.model.AirportPage;
 import com.aerotally.navdata.generated.model.AirportSummary;
 import com.aerotally.navdata.generated.model.Airway;
+import com.aerotally.navdata.generated.model.AirwayDetail;
+import com.aerotally.navdata.generated.model.AirwayPage;
 import com.aerotally.navdata.generated.model.AirwaySegment;
+import com.aerotally.navdata.generated.model.AirwaySummary;
 import com.aerotally.navdata.generated.model.CalcContext;
 import com.aerotally.navdata.generated.model.CalcContextRequest;
 import com.aerotally.navdata.generated.model.FuelPolicy;
@@ -32,6 +36,8 @@ import com.aerotally.navdata.generated.model.FuelPolicyList;
 import com.aerotally.navdata.generated.model.NavdataCycle;
 import com.aerotally.navdata.generated.model.RoutePoint;
 import com.aerotally.navdata.generated.model.Runway;
+import com.aerotally.navdata.generated.model.Waypoint;
+import com.aerotally.navdata.generated.model.WaypointPage;
 import com.aerotally.common.core.error.FieldIssue;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -125,6 +131,119 @@ public class NavdataQueryService {
             throw new ApiException(ErrorCode.NOT_FOUND, "机场不存在");
         }
         return toDetail(airport, runwaysFor(List.of(airport.getId())).getOrDefault(airport.getId(), List.of()));
+    }
+
+    public AirwayPage listAirways(String q, Integer page, Integer size) {
+        int pageNo = page == null ? 1 : page;
+        int pageSize = size == null ? 20 : size;
+        validatePaging(pageNo, pageSize);
+
+        QueryWrapper<AirwayEntity> query = new QueryWrapper<>();
+        if (q != null && !q.isBlank()) {
+            String like = "%" + q.trim().toUpperCase(Locale.ROOT) + "%";
+            query.apply("UPPER(designator) LIKE {0}", like);
+        }
+        query.orderByAsc("designator");
+        List<AirwayEntity> all = airwayMapper.selectList(query);
+        long offset = (long) (pageNo - 1) * pageSize;
+        int from = (int) Math.min(offset, all.size());
+        int to = (int) Math.min((long) from + pageSize, all.size());
+        List<AirwayEntity> pageItems = all.subList(from, to);
+        Map<Long, Long> segmentCounts = segmentCountsFor(
+                pageItems.stream().map(AirwayEntity::getId).toList());
+
+        AirwayPage result = new AirwayPage();
+        result.setItems(pageItems.stream()
+                .map(entity -> toAirwaySummary(entity, segmentCounts.getOrDefault(entity.getId(), 0L)))
+                .toList());
+        result.setPage(pageNo);
+        result.setSize(pageSize);
+        result.setTotal((long) all.size());
+        return result;
+    }
+
+    public AirwayDetail getAirway(String publicId) {
+        long airwayId;
+        try {
+            airwayId = PublicId.decode("aw", publicId);
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.validation("id", "航路标识格式无效");
+        }
+        AirwayEntity entity = airwayMapper.selectById(airwayId);
+        if (entity == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "航路不存在");
+        }
+        List<AirwaySegment> segments = airwaySegmentMapper.selectList(
+                        new LambdaQueryWrapper<AirwaySegmentEntity>()
+                                .eq(AirwaySegmentEntity::getAirwayId, airwayId)
+                                .orderByAsc(AirwaySegmentEntity::getSeq))
+                .stream().map(this::toAirwaySegment).toList();
+        AirwayDetail detail = new AirwayDetail();
+        detail.setId(PublicId.encode("aw", entity.getId()));
+        detail.setDesignator(entity.getDesignator());
+        detail.setType(entity.getType());
+        detail.setLowerFt(entity.getLowerFt());
+        detail.setUpperFt(entity.getUpperFt());
+        detail.setSegments(segments);
+        return detail;
+    }
+
+    public WaypointPage listWaypoints(String q, Integer page, Integer size) {
+        int pageNo = page == null ? 1 : page;
+        int pageSize = size == null ? 20 : size;
+        validatePaging(pageNo, pageSize);
+
+        QueryWrapper<WaypointEntity> query = new QueryWrapper<>();
+        if (q != null && !q.isBlank()) {
+            String like = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+            query.apply("(LOWER(ident) LIKE {0} OR LOWER(COALESCE(region, '')) LIKE {0} OR LOWER(type) LIKE {0})",
+                    like);
+        }
+        query.orderByAsc("ident");
+        List<WaypointEntity> all = waypointMapper.selectList(query);
+        long offset = (long) (pageNo - 1) * pageSize;
+        int from = (int) Math.min(offset, all.size());
+        int to = (int) Math.min((long) from + pageSize, all.size());
+
+        WaypointPage result = new WaypointPage();
+        result.setItems(all.subList(from, to).stream().map(this::toWaypoint).toList());
+        result.setPage(pageNo);
+        result.setSize(pageSize);
+        result.setTotal((long) all.size());
+        return result;
+    }
+
+    private Map<Long, Long> segmentCountsFor(List<Long> airwayIds) {
+        if (airwayIds == null || airwayIds.isEmpty()) {
+            return Map.of();
+        }
+        return airwaySegmentMapper.selectList(new LambdaQueryWrapper<AirwaySegmentEntity>()
+                        .in(AirwaySegmentEntity::getAirwayId, airwayIds))
+                .stream()
+                .collect(Collectors.groupingBy(AirwaySegmentEntity::getAirwayId, Collectors.counting()));
+    }
+
+    private AirwaySummary toAirwaySummary(AirwayEntity entity, long segmentCount) {
+        AirwaySummary summary = new AirwaySummary();
+        summary.setId(PublicId.encode("aw", entity.getId()));
+        summary.setDesignator(entity.getDesignator());
+        summary.setType(entity.getType());
+        summary.setLowerFt(entity.getLowerFt());
+        summary.setUpperFt(entity.getUpperFt());
+        summary.setSegmentCount((int) segmentCount);
+        return summary;
+    }
+
+    private Waypoint toWaypoint(WaypointEntity entity) {
+        Waypoint waypoint = new Waypoint();
+        waypoint.setIdent(entity.getIdent());
+        waypoint.setLat(entity.getLat());
+        waypoint.setLon(entity.getLon());
+        waypoint.setType(entity.getType());
+        if (entity.getRegion() != null) {
+            waypoint.setRegion(entity.getRegion());
+        }
+        return waypoint;
     }
 
     public AircraftTypeList listAircraftTypes() {
