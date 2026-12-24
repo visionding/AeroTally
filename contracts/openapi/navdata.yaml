@@ -14,6 +14,10 @@ tags:
     description: AIRAC 周期
   - name: airports
     description: 机场与跑道查询
+  - name: airways
+    description: 航路与航段查询
+  - name: waypoints
+    description: 航路点查询
   - name: aircraft-types
     description: 机型性能模板
   - name: fuel-policies
@@ -164,6 +168,144 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FuelPolicyListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airways:
+    get:
+      tags: [airways]
+      operationId: listAirways
+      summary: 航路列表搜索
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 按航路代号模糊搜索
+          schema:
+            type: string
+            maxLength: 64
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 航路分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirwayPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/airways/{id}:
+    get:
+      tags: [airways]
+      operationId: getAirway
+      summary: 航路详情（含航段）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^aw_[1-9][0-9]*$'
+            example: aw_1
+      responses:
+        '200':
+          description: 航路详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirwayDetailResult'
+        '400':
+          description: 航路标识格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 航路不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/waypoints:
+    get:
+      tags: [waypoints]
+      operationId: listWaypoints
+      summary: 航路点列表搜索
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 按航路点名称/类型/区域模糊搜索
+          schema:
+            type: string
+            maxLength: 64
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 航路点分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaypointPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: 未认证
           content:
@@ -533,6 +675,87 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AirwaySegment'
+    AirwaySummary:
+      type: object
+      required: [id, designator, type, segmentCount]
+      properties:
+        id:
+          type: string
+          example: aw_1
+        designator:
+          type: string
+          example: A593
+        type:
+          type: string
+          example: RNAV
+        lowerFt:
+          type: integer
+          example: 4000
+        upperFt:
+          type: integer
+          example: 45000
+        segmentCount:
+          type: integer
+          example: 2
+    AirwayDetail:
+      type: object
+      required: [id, designator, type, segments]
+      properties:
+        id:
+          type: string
+          example: aw_1
+        designator:
+          type: string
+          example: A593
+        type:
+          type: string
+          example: RNAV
+        lowerFt:
+          type: integer
+          example: 4000
+        upperFt:
+          type: integer
+          example: 45000
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirwaySegment'
+    AirwayPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirwaySummary'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          format: int64
+          example: 32
+    WaypointPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Waypoint'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          format: int64
+          example: 300
     CalcContextRequest:
       type: object
       required: [origin, destination, aircraftType, fuelPolicyId]
@@ -644,6 +867,44 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/NavdataCycle'
+        traceId:
+          type: string
+    AirwayPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+          example: OK
+        message:
+          type: string
+          example: success
+        data:
+          $ref: '#/components/schemas/AirwayPage'
+        traceId:
+          type: string
+    AirwayDetailResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AirwayDetail'
+        traceId:
+          type: string
+    WaypointPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/WaypointPage'
         traceId:
           type: string
     CalcContextResult:

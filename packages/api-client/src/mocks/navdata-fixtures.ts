@@ -1,8 +1,10 @@
 import type {
   AircraftType,
+  AirwayDetail,
   AirportDetail,
   FuelPolicy,
   NavdataCycle,
+  Waypoint,
 } from '../generated/navdata-model';
 
 function airport(
@@ -251,5 +253,114 @@ export const MOCK_FUEL_POLICIES: FuelPolicy[] = [
     taxiKg: 150,
     taxiMin: 10,
     tankeringEnabled: false,
+  },
+];
+
+
+export const MOCK_WAYPOINTS: Waypoint[] = [
+  { ident: 'PUD', lat: 31.6, lon: 121.3, type: 'FIX', region: 'CN' },
+  { ident: 'WHA', lat: 30.8, lon: 114.3, type: 'FIX', region: 'CN' },
+  { ident: 'BEMTA', lat: 30.6, lon: 114.9, type: 'FIX', region: 'CN' },
+  { ident: 'JTN', lat: 23.3, lon: 113.9, type: 'FIX', region: 'CN' },
+  { ident: 'GYA', lat: 28.2, lon: 115.6, type: 'FIX', region: 'CN' },
+  { ident: 'LADIX', lat: 34.2, lon: 119.8, type: 'FIX', region: 'CN' },
+  { ident: 'EPKAL', lat: 36.2, lon: 118.9, type: 'FIX', region: 'CN' },
+  { ident: 'UNTAN', lat: 38.0, lon: 117.8, type: 'FIX', region: 'CN' },
+  { ident: 'DOBGA', lat: 39.4, lon: 117.2, type: 'FIX', region: 'CN' },
+  { ident: 'ELKUR', lat: 32.8, lon: 120.6, type: 'FIX', region: 'CN' },
+  { ident: 'GUSRU', lat: 35.1, lon: 119.4, type: 'FIX', region: 'CN' },
+  { ident: 'TOLMU', lat: 37.1, lon: 118.3, type: 'FIX', region: 'CN' },
+  { ident: 'VIDOK', lat: 30.6, lon: 119.8, type: 'FIX', region: 'CN' },
+  { ident: 'NIXAL', lat: 33.4, lon: 120.2, type: 'FIX', region: 'CN' },
+];
+
+function gridIdent(index: number): string {
+  const first = String.fromCharCode(65 + Math.floor(index / 26));
+  const second = String.fromCharCode(65 + (index % 26));
+  return `WP${first}${second}`;
+}
+
+for (let index = 0; index < 80; index += 1) {
+  const row = Math.floor(index / 10);
+  const col = index % 10;
+  MOCK_WAYPOINTS.push({
+    ident: gridIdent(index),
+    lat: Number((20 + row * 3.2).toFixed(1)),
+    lon: Number((82 + col * 5.1).toFixed(1)),
+    type: 'FIX',
+    region: 'CN',
+  });
+}
+
+export const MOCK_AIRWAYS: AirwayDetail[] = [
+  {
+    id: 'aw_1',
+    designator: 'A593',
+    type: 'RNAV',
+    lowerFt: 4000,
+    upperFt: 45000,
+    segments: [
+      { seq: 1, fromIdent: 'ZSPD', toIdent: 'PUD', distanceNm: 37.78, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'PUD', toIdent: 'ZBAA', distanceNm: 557.88, routeType: 'RNAV' },
+    ],
+  },
+  {
+    id: 'aw_2',
+    designator: 'A461',
+    type: 'RNAV',
+    lowerFt: 4000,
+    upperFt: 41000,
+    segments: [
+      { seq: 1, fromIdent: 'ZGGG', toIdent: 'BEMTA', distanceNm: 182.5, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'BEMTA', toIdent: 'ZBAD', distanceNm: 1050.2, routeType: 'RNAV' },
+    ],
+  },
+  {
+    id: 'aw_3',
+    designator: 'A599',
+    type: 'RNAV',
+    lowerFt: 3900,
+    upperFt: 45000,
+    segments: [
+      { seq: 1, fromIdent: 'ZSHC', toIdent: 'GYA', distanceNm: 268.4, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'GYA', toIdent: 'ZGGG', distanceNm: 342.6, routeType: 'RNAV' },
+    ],
+  },
+  {
+    id: 'aw_4',
+    designator: 'A101',
+    type: 'RNAV',
+    lowerFt: 4000,
+    upperFt: 45000,
+    segments: [
+      { seq: 1, fromIdent: 'WPAA', toIdent: 'WPAB', distanceNm: 186.18, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'WPAB', toIdent: 'WPAC', distanceNm: 186.18, routeType: 'RNAV' },
+      { seq: 3, fromIdent: 'WPAC', toIdent: 'WPAD', distanceNm: 186.18, routeType: 'RNAV' },
+      { seq: 4, fromIdent: 'WPAD', toIdent: 'WPAE', distanceNm: 186.18, routeType: 'RNAV' },
+    ],
+  },
+  {
+    id: 'aw_5',
+    designator: 'A102',
+    type: 'RNAV',
+    lowerFt: 4000,
+    upperFt: 45000,
+    segments: [
+      { seq: 1, fromIdent: 'WPAR', toIdent: 'WPAS', distanceNm: 184.47, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'WPAS', toIdent: 'WPAT', distanceNm: 184.47, routeType: 'RNAV' },
+      { seq: 3, fromIdent: 'WPAT', toIdent: 'WPAU', distanceNm: 184.47, routeType: 'RNAV' },
+    ],
+  },
+  {
+    id: 'aw_6',
+    designator: 'A103',
+    type: 'RNAV',
+    lowerFt: 4000,
+    upperFt: 45000,
+    segments: [
+      { seq: 1, fromIdent: 'WPBI', toIdent: 'WPBJ', distanceNm: 182.65, routeType: 'RNAV' },
+      { seq: 2, fromIdent: 'WPBJ', toIdent: 'WPBK', distanceNm: 182.65, routeType: 'RNAV' },
+      { seq: 3, fromIdent: 'WPBK', toIdent: 'WPBL', distanceNm: 182.65, routeType: 'RNAV' },
+    ],
   },
 ];
