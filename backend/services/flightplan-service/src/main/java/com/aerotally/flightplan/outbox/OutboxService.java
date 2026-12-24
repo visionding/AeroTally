@@ -19,13 +19,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Writes audit events into the transactional outbox. Must be called inside the business transaction
+ * Writes domain events into the transactional outbox. Must be called inside the business transaction
  * so that the event and the state change commit (or roll back) together.
  */
 @Service
 public class OutboxService {
 
     public static final String TOPIC_AUDIT = "at-audit-event";
+    public static final String TOPIC_CALC_REQUESTED = "at-calc-requested";
     private static final String RESULT_SUCCESS = "SUCCESS";
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -40,8 +41,6 @@ public class OutboxService {
 
     public String enqueueAudit(long tenantId, long actorId, String action, String resourceType,
                                String resourceId, Map<String, Object> detail) {
-        String eventId = "evt_" + UUID.randomUUID().toString().replace("-", "");
-        Instant now = Instant.now();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("action", action);
         data.put("resourceType", resourceType);
@@ -54,9 +53,22 @@ public class OutboxService {
         if (traceId != null) {
             data.put("traceId", traceId);
         }
+        return enqueue(TOPIC_AUDIT, action, tenantId, actorId, resourceType, resourceId, data);
+    }
+
+    public String enqueueCalcRequested(long tenantId, long actorId, String jobId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("jobId", jobId);
+        return enqueue(TOPIC_CALC_REQUESTED, "calc.requested", tenantId, actorId, "calc_job", jobId, data);
+    }
+
+    private String enqueue(String topic, String eventType, long tenantId, long actorId,
+                           String aggregateType, String aggregateId, Map<String, Object> data) {
+        String eventId = "evt_" + UUID.randomUUID().toString().replace("-", "");
+        Instant now = Instant.now();
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("eventId", eventId);
-        envelope.put("event", TOPIC_AUDIT);
+        envelope.put("event", topic);
         envelope.put("occurredAt", now.toString());
         envelope.put("tenantId", PublicId.encode("tn", tenantId));
         envelope.put("actorId", PublicId.encode("usr", actorId));
@@ -71,10 +83,10 @@ public class OutboxService {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("eventId", eventId)
                 .addValue("tenantId", tenantId)
-                .addValue("aggregateType", truncate(resourceType, 64))
-                .addValue("aggregateId", truncate(resourceId, 64))
-                .addValue("eventType", truncate(action, 128))
-                .addValue("topic", TOPIC_AUDIT)
+                .addValue("aggregateType", truncate(aggregateType, 64))
+                .addValue("aggregateId", truncate(aggregateId, 64))
+                .addValue("eventType", truncate(eventType, 128))
+                .addValue("topic", topic)
                 .addValue("payload", payload)
                 .addValue("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
         jdbc.update("INSERT INTO outbox_event (event_id, tenant_id, aggregate_type, aggregate_id, event_type, "

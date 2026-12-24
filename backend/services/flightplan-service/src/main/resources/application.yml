@@ -54,6 +54,9 @@ aerotally:
   security:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
+  calc-job:
+    worker-threads: ${CALC_JOB_WORKER_THREADS:4}
+    consumer-group: ${CALC_JOB_CONSUMER_GROUP:at-flightplan-calc}
   clients:
     navdata-base-url: ${NAVDATA_BASE_URL:http://localhost:8082}
     aero-info-base-url: ${AERO_INFO_BASE_URL:http://localhost:8083}
