@@ -169,6 +169,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/ops/sync-runs:
+    get:
+      tags: [aero-info-internal]
+      operationId: getOpsSyncRuns
+      summary: 气象与 NOTAM 同步/拉取运行记录（iam 监控聚合调用）
+      description: |
+        返回最近的气象与 NOTAM provider 调用记录（内存环形缓冲，进程重启后清空）。
+        当前 provider 为按请求拉取模式，每次拉取记录 fetched/failed 与耗时。仅服务间内部调用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: 同步运行记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsSyncRunsResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
@@ -400,5 +438,61 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/AeroBriefing'
+        traceId:
+          type: string
+    OpsSyncRun:
+      type: object
+      required: [id, dataset, provider, status, startedAt, fetched, upserted, failed]
+      properties:
+        id:
+          type: string
+          example: sr_12
+        dataset:
+          type: string
+          enum: [WEATHER, NOTAM]
+        provider:
+          type: string
+          example: MOCK
+        status:
+          type: string
+          enum: [RUNNING, SUCCESS, FAILED, PARTIAL]
+        lastSuccessAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+        fetched:
+          type: integer
+        upserted:
+          type: integer
+        failed:
+          type: integer
+    OpsSyncRuns:
+      type: object
+      required: [items, generatedAt]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpsSyncRun'
+        generatedAt:
+          type: string
+          format: date-time
+    OpsSyncRunsResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/OpsSyncRuns'
         traceId:
           type: string
