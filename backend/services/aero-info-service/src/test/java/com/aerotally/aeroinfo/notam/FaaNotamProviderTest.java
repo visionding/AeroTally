@@ -210,6 +210,18 @@ class FaaNotamProviderTest {
     }
 
     @Test
+    void rejectsCleartextNonLoopbackBaseUrl() {
+        FaaNotamProperties properties = new FaaNotamProperties();
+        properties.setBaseUrl("http://example.com/notamapi/v1");
+        properties.setClientId("id");
+        properties.setClientSecret("secret");
+
+        assertThatThrownBy(() -> new FaaNotamProvider(properties, new MockNotamProvider(), new ObjectMapper()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("https");
+    }
+
+    @Test
     void rejectsMissingCredentialsAtConstruction() {
         FaaNotamProperties properties = new FaaNotamProperties();
         properties.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/notamapi/v1");

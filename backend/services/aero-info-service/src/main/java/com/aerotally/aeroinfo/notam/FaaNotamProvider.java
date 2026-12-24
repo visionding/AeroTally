@@ -316,8 +316,11 @@ public class FaaNotamProvider implements NotamProvider {
             throw new IllegalStateException("Invalid FAA NOTAM base URL");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            throw new IllegalStateException("FAA NOTAM base URL must use http or https");
+        if (!"https".equals(scheme) && !("http".equals(scheme) && isLoopbackHost(uri.getHost()))) {
+            throw new IllegalStateException("FAA NOTAM base URL must use https (http is allowed only for loopback tests)");
+        }
+        if (uri.getUserInfo() != null && !uri.getUserInfo().isBlank()) {
+            throw new IllegalStateException("FAA NOTAM base URL must not contain user info");
         }
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(nonNegative(properties.getConnectTimeout(), Duration.ofSeconds(2)))
@@ -333,6 +336,18 @@ public class FaaNotamProvider implements NotamProvider {
                 .defaultHeader(HttpHeaders.USER_AGENT, "AeroTally-AeroInfo/0.1")
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
                 .build();
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        String normalized = host.toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        return "localhost".equals(normalized) || "127.0.0.1".equals(normalized)
+                || "0:0:0:0:0:0:0:1".equals(normalized) || "::1".equals(normalized);
     }
 
     private static Duration nonNegative(Duration value, Duration fallback) {
