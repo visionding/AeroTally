@@ -15,6 +15,7 @@ import {
   UserRound,
   Users,
 } from 'lucide-react';
+import { NotificationBell } from '@/components/layout/NotificationBell';
 import { Button } from '@/components/ui/button';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
@@ -239,6 +240,7 @@ export function AppShell(): JSX.Element {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <NotificationBell />
             {me?.tenant ? (
               <span className="hidden items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground lg:inline-flex">
                 <Building2 className="h-3.5 w-3.5" aria-hidden />
