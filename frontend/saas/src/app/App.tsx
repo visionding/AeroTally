@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { AcceptInvitationPage } from '@/pages/AcceptInvitationPage';
+import { BatchPage } from '@/pages/BatchPage';
 import { ComparePage } from '@/pages/ComparePage';
 import { DeveloperPage } from '@/pages/DeveloperPage';
 import { FleetPage } from '@/pages/FleetPage';
@@ -105,6 +106,14 @@ export function App(): JSX.Element {
           element={
             <PermissionRoute permission="flightplan:create">
               <NewPlanPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/plans/batch"
+          element={
+            <PermissionRoute permission="flightplan:create">
+              <BatchPage />
             </PermissionRoute>
           }
         />

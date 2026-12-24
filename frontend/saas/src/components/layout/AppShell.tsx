@@ -24,6 +24,7 @@ import { useAuthStore } from '@/store/auth';
 const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }> = [
   { match: (pathname) => pathname === '/workspace', title: '工作台' },
   { match: (pathname) => pathname === '/plans/compare', title: '计划对比' },
+  { match: (pathname) => pathname === '/plans/batch', title: '批量计算' },
   { match: (pathname) => pathname === '/plans/new', title: '新建飞行计划' },
   { match: (pathname) => /^\/plans\/[^/]+\/edit$/.test(pathname), title: '编辑草稿' },
   { match: (pathname) => pathname === '/plans', title: '计划库' },
