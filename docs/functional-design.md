@@ -260,7 +260,7 @@
 ### 3.9 团队与权限 `/team`
 
 - **成员表**：displayName、email、roleCode、status、joinedAt；操作（改角色、启用/禁用）。
-- **添加成员弹窗**：`email`、`displayName`、`roleCode`（TENANT_ADMIN / DISPATCHER / VIEWER）→ `POST /api/v1/team/members` → 返回 `{member, initialPassword}`，一次性弹窗展示并可复制（演示不接邮件邀请，P2）。
+- **添加成员弹窗**：`email`、`displayName`、`roleCode`（TENANT_ADMIN / DISPATCHER / VIEWER）→ `POST /api/v1/team/members` → 返回 `{member, initialPassword}`，一次性弹窗展示并可复制；或通过邮件邀请（`POST /api/v1/team/invitations`，可配置 SMTP 自动发信，未启用时展示一次性邀请链接）。
 - **规则**：不能禁用/降级自己；租户至少保留 1 名 `TENANT_ADMIN`（前端禁用 + 后端 409 `LAST_TENANT_ADMIN`）；禁用立即吊销 refresh、`ver` 递增使 access 失效。
 - **接口**：`GET/POST /api/v1/team/members`、`PATCH /api/v1/team/members/{id}`、`GET /api/v1/roles`（`scope=tenant`）。
 - **权限**：`team:read`；管理需 `team:manage`。
@@ -374,8 +374,8 @@
 - **表格列**：时间、租户、操作人、action、资源（type#id）、结果（成功/失败）、traceId、操作（详情）。
 - **详情抽屉**：完整 `detail` JSON 格式化 + traceId + 关联资源链接（如计划详情）。
 - **登录日志 Tab**：同一接口带 `actionPrefix=login.` 筛选（成功/失败、email、IP、原因）。
-- **接口**：`POST /api/v1/audit-logs/search`、`GET /api/v1/audit-logs/{id}`。
-- **权限**：`audit:read`。
+- **接口**：`POST /api/v1/audit-logs/search`、`GET /api/v1/audit-logs/{id}`、`POST /api/v1/audit-logs/export`（按当前筛选导出 UTF-8 CSV，最多 10000 条，已做公式注入防护）。
+- **权限**：`audit:read`；非平台管理员只能查看自己所属租户的审计日志。
 
 ### 4.10 系统配置 `/settings`（P1）
 
