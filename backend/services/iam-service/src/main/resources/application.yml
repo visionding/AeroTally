@@ -76,6 +76,8 @@ aerotally:
         base-url: ${AERO_INFO_BASE_URL:http://localhost:8083}
       - name: flightplan-service
         base-url: ${FLIGHTPLAN_BASE_URL:http://localhost:8084}
+  audit:
+    consumer-group: ${AUDIT_CONSUMER_GROUP:at-iam-audit}
   auth:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
