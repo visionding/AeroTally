@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowRight,
@@ -28,11 +28,23 @@ import {
 
 const LAST_EMAIL_KEY = 'aerotally.saas.lastEmail';
 
+function readTokenFromHash(hash: string): string {
+  if (!hash) return '';
+  return (new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '').trim();
+}
+
 export function AcceptInvitationPage(): JSX.Element {
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const token = (searchParams.get('token') ?? '').trim();
+  // The one-time token lives in the URL fragment so it is never sent to servers or in Referer headers.
+  const [token] = useState(() => readTokenFromHash(window.location.hash));
   const tokenValid = token.length >= 16 && token.length <= 200;
+
+  useEffect(() => {
+    if (window.location.hash) {
+      navigate(`${location.pathname}${location.search}`, { replace: true });
+    }
+  }, [location.pathname, location.search, navigate]);
   const [formError, setFormError] = useState<string | null>(null);
   const [invalidMessage, setInvalidMessage] = useState<string | null>(
     tokenValid ? null : '邀请链接缺少有效令牌，请联系租户管理员重新邀请。',

@@ -148,7 +148,7 @@ export function TeamPage(): JSX.Element {
   const disabledCount = members.length - activeMembers.length;
 
   const inviteLink = inviteCreated?.inviteToken
-    ? `${window.location.origin}/accept-invite?token=${encodeURIComponent(inviteCreated.inviteToken)}`
+    ? `${window.location.origin}/accept-invite#token=${encodeURIComponent(inviteCreated.inviteToken)}`
     : '';
 
   const copyPassword = async () => {
@@ -548,7 +548,7 @@ export function TeamPage(): JSX.Element {
       <Alert className="flex items-start gap-2 border-border bg-secondary/40 text-xs text-muted-foreground">
         <KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>
-          邮件邀请会生成一次性邀请链接（7 天有效），请通过安全渠道转交受邀人；也可直接添加成员并一次性展示初始密码。停用或变更角色会立即使该成员已有会话失效。
+          邮件邀请会生成一次性邀请链接（7 天有效）；服务端启用邮件后会自动发送邀请邮件，否则请复制链接通过安全渠道转交受邀人。也可直接添加成员并一次性展示初始密码。停用或变更角色会立即使该成员已有会话失效。
         </span>
       </Alert>
 
@@ -616,9 +616,19 @@ export function TeamPage(): JSX.Element {
               </button>
             </div>
             <div className="space-y-4 px-6 py-5">
-              <Alert variant="warning">
-                请立即复制邀请链接并通过安全渠道发送给受邀人。关闭本窗口后将无法再次查看该链接；如需重新生成，请撤销当前邀请后重新创建。
-              </Alert>
+              {inviteCreated.emailDelivery === 'SENT' ? (
+                <Alert variant="success">
+                  邀请邮件已发送至 {inviteCreated.invitation.email}。邀请链接仅显示一次，也可复制下方链接作为备用。
+                </Alert>
+              ) : inviteCreated.emailDelivery === 'FAILED' ? (
+                <Alert variant="warning">
+                  邀请已创建，但邀请邮件发送失败。请立即复制下方链接并通过安全渠道发送给受邀人；关闭本窗口后将无法再次查看该链接。
+                </Alert>
+              ) : (
+                <Alert variant="warning">
+                  当前环境未启用邮件发送，请立即复制邀请链接并通过安全渠道发送给受邀人。关闭本窗口后将无法再次查看该链接；如需重新生成，请撤销当前邀请后重新创建。
+                </Alert>
+              )}
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-muted-foreground">邀请链接</p>
                 <div className="flex items-center gap-2 rounded-md border border-border bg-secondary/40 p-2">
