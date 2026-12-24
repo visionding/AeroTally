@@ -119,8 +119,8 @@ public class AeroInfoInternalController implements AeroInfoInternalApi {
         } catch (RuntimeException ex) {
             if (!(ex instanceof ApiException)) {
                 long elapsedMs = Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
-                syncRunTracker.recordFailure("WEATHER", weatherProvider.source(), startedAt, elapsedMs, 1);
-                syncRunTracker.recordFailure("NOTAM", notamProvider.source(), startedAt, elapsedMs, 1);
+                syncRunTracker.recordFailure("WEATHER", weatherProvider.source(), startedAt, elapsedMs, 1, ex);
+                syncRunTracker.recordFailure("NOTAM", notamProvider.source(), startedAt, elapsedMs, 1, ex);
             }
             throw ex;
         }
