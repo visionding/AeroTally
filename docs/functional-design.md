@@ -367,10 +367,10 @@
 
 ### 4.7 机型与燃油模板 `/templates`
 
-- **机型 Tab**：表（icaoCode、name、category、tasKt、fuelFlowKgH、mtowKg、mlwKg、mzfwKg、dowKg、maxFuelKg）; 新建/编辑表单：
-  - 基础字段：`icaoCode`（2–8 位大写字母数字）、`name`、`category`、`tasKt`、`fuelFlowKgH`、`mtowKg`、`mlwKg`、`mzfwKg`、`dowKg`、`maxFuelKg`；
-  - 性能档案参数（`params` JSONB）：P0 表单化关键字段（如爬升/巡航/等待流量因子、所需跑道长度），P1 提供原始 JSON 编辑与校验。
-- **燃油政策 Tab**：表（name、contingencyPct、finalReserveMin、holdingFlowKgH、taxiKg、tankeringEnabled、是否平台模板）；新建/编辑（contingencyPct 0–100、finalReserveMin 15–120、holdingFlowKgH >0、taxiKg ≥0、tankeringEnabled）。
+- **机型 Tab**：表（icaoCode、name、category、tasKt、fuelFlowKgH、mtowKg、mlwKg、mzfwKg、dowKg、maxFuelKg、runwayLenM）；新建/编辑表单：
+  - 字段：`icaoCode`（2–8 位大写字母数字，创建后作为稳定 id）、`name`、`category`、`tasKt`、`fuelFlowKgH`、`mtowKg`、`mlwKg`、`mzfwKg`、`dowKg`、`maxFuelKg`、`runwayLenM`（所需跑道长度，m，0–10000）；
+  - 校验：需满足 `dowKg ≤ mzfwKg ≤ mlwKg ≤ mtowKg`；`icaoCode` 全局唯一（冲突返回 409）；P0 性能档案参数以结构化字段维护，不提供原始 JSON 编辑（`aircraft_performance_profile` 表保留给后续版本）。
+- **燃油政策 Tab**：表（name、contingencyPct、finalReserveMin、holdingFlowKgH、taxiKg、taxiMin、tankeringEnabled、是否平台模板）；新建/编辑表单：`name`、`contingencyPct`（0–100）、`finalReserveMin`（15–120）、`holdingFlowKgH`（>0）、`taxiKg`（≥0）、`taxiMin`（0–240，默认 15）、`tankeringEnabled`；新建时由后端生成 `fp_` 前缀 id，更新保留原 id。
 - **接口**：`GET/POST/PUT /api/v1/aircraft-types`、`GET/POST/PUT /api/v1/fuel-policies`。
 - **权限**：`navdata:write`。
 

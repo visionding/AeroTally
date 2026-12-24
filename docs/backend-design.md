@@ -350,7 +350,17 @@ flowchart LR
 - **控制器与异常映射**：`AirportController`/`AirwayController`/`WaypointController` 实现新增写操作；`AiracController` 实现 `AiracApi`，读写权限分别要求 `navdata:read` / `navdata:write`。`GlobalExceptionHandler` 将缺失 multipart part、参数类型不匹配映射为 400，`MaxUploadSizeExceededException` 映射为 400「上传文件过大」；`application.yml` 设置 multipart 上限 20MB/22MB。
 - **Admin 前端**：新增 `/navdata` 页面（`NavdataPage.tsx`）与导航项（`navdata:read` 或 `navdata:write` 可见），Tabs 为机场（含跑道编辑）、航路（含航段编辑）、航路点、AIRAC 周期与导入（JSON 模板下载、导入错误明细、DRAFT 发布二次确认）；写入按钮按 `navdata:write` 控制；发布/导入后刷新全部 navdata 查询。
 - **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加可变演示状态与 10 个新接口 mock，校验权限/字段/冲突并模拟 DRAFT 暂存与发布切换；`fixtures/auth/demo-accounts.json` 与平台管理员角色 mock 补齐 `navdata:read`。`packages/api-client/src/index.ts` 导出生成的 `airac` 客户端。
-- **测试**：`NavdataAdminApiTest`（8 个集成测试）覆盖机场/航路点/航路创建、更新、校验与冲突、未认证/只读权限 403、AIRAC 导入校验失败不生成 DRAFT、导入成功→发布切换 ACTIVE 与暂存数据生效、非法参数/文件/超限拒绝；`NavdataMigrationTest` 更新迁移数与 ACTIVE 周期计数回填；`NavdataApiTest` 保持只读接口与 ops 覆盖。
+- **测试**：`NavdataAdminApiTest`（M4 当前累计 10 个集成测试）覆盖机场/航路点/航路/机型/燃油政策创建、更新、校验与冲突、未认证/只读权限 403、AIRAC 导入校验失败不生成 DRAFT、导入成功→发布切换 ACTIVE 与暂存数据生效、非法参数/文件/超限拒绝；`NavdataMigrationTest` 更新迁移数与 ACTIVE 周期计数回填；`NavdataApiTest` 保持只读接口与 ops 覆盖。
+
+### 4.12 机型与燃油模板管理（M4）
+
+- **契约**：`contracts/openapi/navdata.yaml` 在 `aircraft-types` 与 `fuel-policies` tag 下补充 4 个写操作：`POST /api/v1/aircraft-types`（201）、`PUT /api/v1/aircraft-types/{id}`（200，id `^[A-Za-z0-9_-]{1,16}$`）、`POST /api/v1/fuel-policies`（201）、`PUT /api/v1/fuel-policies/{id}`（200，id `^[A-Za-z0-9_-]{1,32}$`）；新增 `AircraftTypeUpsertRequest`、`AircraftTypeResult`、`FuelPolicyUpsertRequest`、`FuelPolicyResult`。列表/详情仍由 `GET /api/v1/aircraft-types`、`GET /api/v1/fuel-policies` 提供（`navdata:read`）。
+- **权限**：写接口 `@PreAuthorize("hasAuthority('navdata:write')")`；`PLATFORM_ADMIN` 同时持有 `navdata:read` 与 `navdata:write`。
+- **机型模板**（`NavdataAdminService`）：全局表无 `tenant_id`，创建时 id 取规范化后的 `icaoCode`（大写，`^[A-Z0-9]{2,8}$`），更新保留原 id；`icaoCode` 重复（或与已有 id 冲突）返回 409「机型代码已存在」，不存在返回 404。校验名称/类别（类别大写）、`tasKt` 1–2000、`fuelFlowKgH` 1–100000、各重量字段 ≥1 且 ≤ 9,999,999,999 kg（`maxFuelKg` ≥0）、`runwayLenM` 0–10000，并校验 `dowKg ≤ mzfwKg ≤ mlwKg ≤ mtowKg`（字段级 400）。更新使用 `LambdaUpdateWrapper` 全量写入字段，返回 `NavdataQueryService.getAircraftType(id)`。
+- **燃油政策模板**：`name` 1–128，`contingencyPct` 0–100，`finalReserveMin` 15–120，`holdingFlowKgH` >0 且 ≤100000，`taxiKg` ≥0 且 ≤100000，`taxiMin` 默认 15 且 0–240，`tankeringEnabled` 缺省 false（P0 仅存储）。新建生成 `fp_` + 12 位十六进制 id（UUID 截取，循环确认不冲突）并写入 `fuel_policy.params` JSON（`FuelPolicyParams` 序列化）；更新保留原 id，不存在返回 404；返回 `NavdataQueryService.getFuelPolicy(id)`。
+- **Admin 前端**：新增 `/templates` 页面（`TemplatesPage.tsx`），导航项「机型与模板」仅对 `navdata:write` 可见；机型模板 Tab 表格展示 11 个性能字段并支持新建/编辑弹窗，燃油政策 Tab 展示滑行时间/Tankering/平台模板标记并支持新建/编辑弹窗；保存成功后失效 `['navdata','aircraft-types'|'fuel-policies']` 与 `['navdata','cycles']` 查询；无写权限时展示提示 Banner。
+- **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加 4 个写操作 mock，复用与后端一致的校验/排序/冲突规则并原地更新 `MOCK_AIRCRAFT_TYPES` / `MOCK_FUEL_POLICIES`；同时将 `GET /api/v1/aircraft-types`、`GET /api/v1/fuel-policies` 改为 `authenticateNavdata`，允许无租户上下文的平台管理员读取列表。
+- **测试**：`NavdataAdminApiTest` 新增 `aircraftTypesCanBeCreatedUpdatedAndValidated` 与 `fuelPoliciesCanBeCreatedUpdatedAndValidated`，覆盖创建 201、重复 409、重量顺序 400、更新保留 id、改码冲突 409、404、`taxiMin` 缺省回落 15 及字段范围校验，并扩展 `writeEndpointsRequireNavdataWriteAuthority` 覆盖新增写接口的 403。
 
 ---
 
