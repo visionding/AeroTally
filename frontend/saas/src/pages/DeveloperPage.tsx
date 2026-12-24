@@ -11,6 +11,7 @@ import {
   Power,
   PowerOff,
   RefreshCw,
+  Send,
   ShieldAlert,
   Trash2,
   Webhook as WebhookIcon,
@@ -21,6 +22,7 @@ import {
   listApiKeys,
   listWebhooks,
   revokeApiKey,
+  testWebhook,
   updateWebhook,
   type ApiKey,
   type CreateApiKeyResponse,
@@ -119,6 +121,21 @@ export function DeveloperPage(): JSX.Element {
       void response;
     },
     onError: (error) => toast.error(resolveApiError(error, '更新 Webhook 状态失败')),
+    onSettled: () => setPendingWebhookId(null),
+  });
+
+  const testWebhookMutation = useMutation({
+    mutationFn: (id: string) => testWebhook(id),
+    onMutate: (id) => setPendingWebhookId(id),
+    onSuccess: (response) => {
+      const result = response.data;
+      if (result?.delivered) {
+        toast.success(`测试事件已送达（HTTP ${result.httpStatus ?? 200}）`);
+      } else {
+        toast.error(result?.message ?? '测试发送失败，请检查回调地址');
+      }
+    },
+    onError: (error) => toast.error(resolveApiError(error, '测试发送失败')),
     onSettled: () => setPendingWebhookId(null),
   });
 
@@ -362,8 +379,10 @@ export function DeveloperPage(): JSX.Element {
           <div>
             <CardTitle className="text-base">Webhooks</CardTitle>
             <CardDescription className="mt-1 text-xs">
-              事件以 JSON POST 推送，请求头包含 <span className="font-mono">X-AeroTally-Event</span> 与{' '}
-              <span className="font-mono">X-AeroTally-Delivery</span>；密钥仅创建时展示一次（签名校验将在 P2 提供）。
+              事件以 JSON POST 推送，请求头包含 <span className="font-mono">X-AeroTally-Event</span>、
+              <span className="font-mono">X-AeroTally-Delivery</span>、<span className="font-mono">X-AeroTally-Timestamp</span> 与{' '}
+              <span className="font-mono">X-AeroTally-Signature</span>（v1=HMAC-SHA256，密钥为 SHA-256(secret) 原始字节，待签串为{' '}
+              <span className="font-mono">timestamp.deliveryId.body</span>）。
             </CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -469,6 +488,16 @@ export function DeveloperPage(): JSX.Element {
                               size="sm"
                               className="h-8 text-xs"
                               disabled={busy}
+                              onClick={() => testWebhookMutation.mutate(webhook.id)}
+                            >
+                              <Send className="h-3.5 w-3.5" aria-hidden />
+                              测试
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs"
+                              disabled={busy}
                               onClick={() => setWebhookDialog({ mode: 'edit', webhook })}
                             >
                               <Pencil className="h-3.5 w-3.5" aria-hidden />
@@ -514,7 +543,7 @@ export function DeveloperPage(): JSX.Element {
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>
           安全提示：API Key 仅可用于业务 API（计划、机队、基础数据、气象/NOTAM），不能访问团队、订阅或开发者管理接口；
-          Webhook 仅支持公网 http(s) 地址，不跟随重定向。演示环境数据均为虚构演示数据，不作为实际运行依据。
+          Webhook 仅支持公网 http(s) 地址，不跟随重定向；每次投递均附带 HMAC-SHA256 签名与时间戳，请在接收端校验签名并拒绝过期时间戳。演示环境数据均为虚构演示数据，不作为实际运行依据。
         </span>
       </Alert>
 
