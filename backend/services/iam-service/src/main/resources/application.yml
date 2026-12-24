@@ -46,6 +46,9 @@ spring:
         jwt:
           jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
 
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV:127.0.0.1:9876}
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

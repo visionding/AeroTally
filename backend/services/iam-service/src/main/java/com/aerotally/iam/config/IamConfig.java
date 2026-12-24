@@ -39,7 +39,8 @@ public class IamConfig {
         return request -> {
             String uri = request.getRequestURI();
             if ("/api/v1/auth/login".equals(uri) || "/api/v1/auth/refresh".equals(uri)
-                    || "/api/v1/auth/select-tenant".equals(uri)) {
+                    || "/api/v1/auth/select-tenant".equals(uri)
+                    || "/internal/v1/api-keys/exchange".equals(uri)) {
                 return null;
             }
             return delegate.resolve(request);
