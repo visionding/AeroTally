@@ -316,7 +316,7 @@
 - **快捷入口**：运行监控、租户管理、套餐与订阅、平台用户、审计日志（按权限展示）。
 - **降级提示**：计算统计、同步任务或 AIRAC 周期依赖不可用时展示 warning banner 并标记降级区块，页面不整体失败。
 - **接口**：`GET /api/v1/admin/dashboard/summary`。
-- **权限**：`monitor:read`；手动刷新 P0，自动刷新 30s 可关闭（P1）。
+- **权限**：`monitor:read`；手动刷新 + 自动刷新 30s（默认开启，可关闭，偏好保存在本地 localStorage）。
 
 ### 4.3 租户管理 `/tenants` `/tenants/:id`
 
@@ -382,7 +382,7 @@
 - **同步任务**（`GET /api/v1/monitor/jobs`）：dataset、provider、status、lastSuccessAt、耗时、拉取/失败计数；aero-info 不可用时展示降级提示。
 - **计算任务**（`GET /api/v1/monitor/calc-tasks`）：支持 from/to（ISO 8601 UTC，缺省近 24h）筛选；展示排队/运行/成功/失败统计、失败率、P95 耗时与最近失败列表（错误码、错误信息、planNo/planId、发生时间、traceId）；flightplan 不可用时降级为空。
 - **API 用量**（`GET /api/v1/monitor/api-usage`）：支持 from/to（缺省近 7 天）与 `groupBy=TENANT|DAY` 筛选，展示合计与按租户/按日汇总表。**P0 以审计事件（`audit_log`）近似统计 API 调用量，不代表全部请求流量；请求级计数/网关指标接入为 P1。**
-- **交互**：手动刷新 P0；自动刷新 30s 可关闭（P1，未实现）；时间范围筛选；失败列表行内展示错误信息与 traceId。
+- **交互**：手动刷新；自动刷新 30s（默认开启，可关闭，偏好保存在本地 localStorage，Dashboard 与监控页共用）；时间范围筛选；失败列表行内展示错误信息与 traceId。
 - **权限**：`monitor:read`。
 
 ### 4.9 审计日志 `/audit`
