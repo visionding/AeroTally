@@ -31,6 +31,8 @@ type WeightResult = flightplanModels.WeightResult;
 type LegResult = flightplanModels.LegResult;
 type AlternateResult = flightplanModels.AlternateResult;
 type WeatherBriefing = flightplanModels.WeatherBriefing;
+type TrajectoryPoint = flightplanModels.TrajectoryPoint;
+type EtopsResult = flightplanModels.EtopsResult;
 
 export function SummaryCards({ result }: { result: ResultView }): JSX.Element {
   const items = [
@@ -400,6 +402,252 @@ export function LegsTable({
         </table>
       </div>
     </Card>
+  );
+}
+
+const TRAJECTORY_PHASE_LABEL: Record<string, string> = {
+  ORIGIN: '起点',
+  ENROUTE: '航路',
+  DESTINATION: '终点',
+};
+
+export function TrajectoryPanel({
+  trajectory,
+}: {
+  trajectory: TrajectoryPoint[];
+}): JSX.Element {
+  if (trajectory.length === 0) {
+    return (
+      <Card className="w-full">
+        <CardContent className="p-6 text-sm text-muted-foreground">暂无 4D 航迹数据</CardContent>
+      </Card>
+    );
+  }
+  return (
+    <Card className="w-full overflow-hidden">
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 p-4 pb-3">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Timer className="h-4 w-4 text-muted-foreground" aria-hidden />
+          4D 航迹（演示级）
+        </CardTitle>
+        <span className="text-xs text-muted-foreground">
+          ETD + 分段累计时间 · 简化高度剖面（起降点 0 ft）
+        </span>
+      </CardHeader>
+      <CardContent className="p-0">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[780px] text-sm">
+            <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
+              <tr>
+                <th className="px-4 py-2.5 font-medium">#</th>
+                <th className="px-4 py-2.5 font-medium">航迹点</th>
+                <th className="px-4 py-2.5 font-medium">阶段</th>
+                <th className="px-4 py-2.5 font-medium">时间（UTC）</th>
+                <th className="px-4 py-2.5 text-right font-medium">累计时间</th>
+                <th className="px-4 py-2.5 text-right font-medium">高度</th>
+                <th className="px-4 py-2.5 text-right font-medium">坐标（lat / lon）</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trajectory.map((point) => (
+                <tr key={`${point.seq}-${point.ident}`} className="border-t border-border/70">
+                  <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{point.seq}</td>
+                  <td className="px-4 py-2.5 font-medium">{point.ident}</td>
+                  <td className="px-4 py-2.5">
+                    <Pill
+                      tone={
+                        point.phase === 'ORIGIN'
+                          ? 'success'
+                          : point.phase === 'DESTINATION'
+                            ? 'warning'
+                            : 'neutral'
+                      }
+                    >
+                      {TRAJECTORY_PHASE_LABEL[point.phase] ?? point.phase}
+                    </Pill>
+                  </td>
+                  <td className="px-4 py-2.5 tabular-nums">{formatUtc(point.timeUtc)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">
+                    {formatNumber(point.elapsedMin, 1)} min
+                  </td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{formatFt(point.altitudeFt)}</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    {point.lat.toFixed(4)} / {point.lon.toFixed(4)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function EtopsPanel({ etops }: { etops: EtopsResult | null }): JSX.Element {
+  if (!etops) {
+    return (
+      <Card className="w-full">
+        <CardHeader className="p-4 pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <ShieldAlert className="h-4 w-4 text-muted-foreground" aria-hidden />
+            ETOPS 评估（演示级）
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 pt-1">
+          <p className="text-sm text-muted-foreground">当前结果快照不含 ETOPS 评估数据（旧版本格式）。</p>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (!etops.enabled) {
+    return (
+      <Card className="w-full">
+        <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-2">
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <ShieldAlert className="h-4 w-4 text-muted-foreground" aria-hidden />
+            ETOPS 评估（演示级）
+          </CardTitle>
+          <Pill tone="neutral">未启用</Pill>
+        </CardHeader>
+        <CardContent className="p-4 pt-1">
+          <p className="text-sm text-muted-foreground">
+            未开启 ETOPS 评估。在新建计划的「备降与航路」步骤可选择 60–370 分钟改航时间限制。
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const critical = etops.criticalPoint;
+  const metrics = [
+    { label: '规则时间', value: `${etops.ruleTimeMin} min` },
+    { label: '单发改航速度', value: `${formatNumber(etops.diversionSpeedKt, 1)} kt` },
+    { label: '应急半径', value: formatNm(etops.radiusNm) },
+    {
+      label: '最大改航距离',
+      value: etops.maxDiversionDistanceNm == null ? '—' : formatNm(etops.maxDiversionDistanceNm),
+    },
+    {
+      label: '最大改航时间',
+      value:
+        etops.maxDiversionTimeMin == null
+          ? '—'
+          : `${formatNumber(etops.maxDiversionTimeMin, 1)} min`,
+    },
+    { label: '合格机场', value: `${etops.suitableAirportCount} 个` },
+  ];
+
+  return (
+    <div className="w-full space-y-4">
+      <Card className="w-full">
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 p-4 pb-3">
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <ShieldAlert className="h-4 w-4 text-muted-foreground" aria-hidden />
+            ETOPS 评估（演示级）
+          </CardTitle>
+          <Pill tone={etops.withinLimit ? 'success' : 'danger'}>
+            {etops.withinLimit ? '符合限制' : '超出限制'}
+          </Pill>
+        </CardHeader>
+        <CardContent className="space-y-4 p-4 pt-0">
+          <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            {metrics.map((metric) => (
+              <div key={metric.label} className="rounded-md border border-border/70 bg-secondary/30 p-3">
+                <p className="text-xs text-muted-foreground">{metric.label}</p>
+                <p className="mt-1 truncate text-sm font-semibold tabular-nums">{metric.value}</p>
+              </div>
+            ))}
+          </div>
+
+          {critical ? (
+            <div className="rounded-md border border-border/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  关键点（距最近合格机场最远）
+                </p>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {critical.lat.toFixed(4)} / {critical.lon.toFixed(4)}
+                </span>
+              </div>
+              <div className="mt-3 grid w-full grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                <div>
+                  <p className="text-muted-foreground">航路累计时间</p>
+                  <p className="mt-0.5 font-medium tabular-nums">
+                    {formatNumber(critical.elapsedMin, 1)} min
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">最近合格机场</p>
+                  <p className="mt-0.5 font-medium">{critical.nearestIcao}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">改航距离</p>
+                  <p className="mt-0.5 font-medium tabular-nums">
+                    {formatNm(critical.nearestDistanceNm)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">改航时间</p>
+                  <p
+                    className={cn(
+                      'mt-0.5 font-medium tabular-nums',
+                      critical.nearestTimeMin > etops.ruleTimeMin && 'text-destructive',
+                    )}
+                  >
+                    {formatNumber(critical.nearestTimeMin, 1)} min
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              未找到满足机型跑道长度要求的合格 ETOPS 备降机场。
+            </p>
+          )}
+
+          {etops.alternates.length > 0 ? (
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[560px] text-sm">
+                <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">合格机场</th>
+                    <th className="px-4 py-2 font-medium">名称</th>
+                    <th className="px-4 py-2 text-right font-medium">距航路最近距离</th>
+                    <th className="px-4 py-2 text-right font-medium">最长跑道</th>
+                    <th className="px-4 py-2 font-medium">天气</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {etops.alternates.map((alt) => (
+                    <tr key={alt.icao} className="border-t border-border/70">
+                      <td className="px-4 py-2 font-medium">{alt.icao}</td>
+                      <td className="px-4 py-2 text-muted-foreground">{alt.name}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">
+                        {formatNm(alt.distanceToRouteNm)}
+                      </td>
+                      <td className="px-4 py-2 text-right tabular-nums">
+                        {alt.runwayLengthM.toLocaleString('en-US')} m
+                      </td>
+                      <td className="px-4 py-2">
+                        <Pill tone={alt.weatherOk ? 'success' : 'warning'}>
+                          {alt.weatherOk ? '可用' : '不可用'}
+                        </Pill>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+
+          <p className="text-xs text-muted-foreground">
+            演示级评估：静风单发改航速度取 0.85 × 修正后真空速，沿航路每 50 NM 采样，合格机场仅按跑道长度筛选；不含
+            ETOPS 燃油、进入/退出点与等时点，不作为签派放行依据。
+          </p>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

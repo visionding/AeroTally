@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Route as RouteIcon,
   ShieldAlert,
+  Timer,
   Trash2,
 } from 'lucide-react';
 import {
@@ -34,9 +35,11 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Pill, PlanStatusBadge } from '@/components/StatusBadge';
 import {
   AlternatesWeatherPanel,
+  EtopsPanel,
   FuelWeightPanel,
   LegsTable,
   SummaryCards,
+  TrajectoryPanel,
   WarningsPanel,
 } from '@/components/plans/ResultPanels';
 import { RouteMapCard } from '@/components/plans/RouteMapCard';
@@ -51,8 +54,8 @@ import { usePermission } from '@/lib/permissions';
 import { buildCompareHref } from '@/pages/compare-params';
 import { cn } from '@/lib/utils';
 
-type DetailTab = 'legs' | 'fuel' | 'weather' | 'versions';
-const TABS: ReadonlyArray<DetailTab> = ['legs', 'fuel', 'weather', 'versions'];
+type DetailTab = 'legs' | 'trajectory' | 'etops' | 'fuel' | 'weather' | 'versions';
+const TABS: ReadonlyArray<DetailTab> = ['legs', 'trajectory', 'etops', 'fuel', 'weather', 'versions'];
 type ConfirmAction = 'recalc' | 'compute' | 'delete' | 'archive';
 
 function parseTab(raw: string | null): DetailTab {
@@ -81,6 +84,10 @@ function InputParams({ plan }: { plan: flightplanModels.FlightPlanDetail }): JSX
       value: input.alternateIcao
         ? `${input.alternateIcao}（半径 ${input.alternateRadiusNm ?? 200} NM）`
         : `自动推荐（半径 ${input.alternateRadiusNm ?? 200} NM）`,
+    },
+    {
+      label: 'ETOPS',
+      value: input.etopsMinutes && input.etopsMinutes > 0 ? `${input.etopsMinutes} 分钟` : '关闭',
     },
     {
       label: '航路',
@@ -346,6 +353,18 @@ export function PlanDetailPage(): JSX.Element {
 
   const tabs: Array<{ id: DetailTab; label: string; icon: typeof RouteIcon; badge?: string }> = [
     { id: 'legs', label: '航路分段', icon: RouteIcon, badge: result ? String(result.legs.length) : undefined },
+    {
+      id: 'trajectory',
+      label: '4D 航迹',
+      icon: Timer,
+      badge: result?.trajectory ? String(result.trajectory.length) : undefined,
+    },
+    {
+      id: 'etops',
+      label: 'ETOPS',
+      icon: ShieldAlert,
+      badge: result?.etops?.enabled ? `${result.etops.ruleTimeMin} min` : undefined,
+    },
     { id: 'fuel', label: '燃油与重量', icon: Fuel },
     { id: 'weather', label: '备降与气象', icon: CloudSun },
     { id: 'versions', label: '版本历史', icon: History },
@@ -577,6 +596,30 @@ export function PlanDetailPage(): JSX.Element {
                 canCompute={plan.status === 'DRAFT' && canUpdate}
                 onCompute={() => setConfirmAction('compute')}
                 label="尚未计算，暂无航段"
+              />
+            )
+          ) : null}
+
+          {tab === 'trajectory' ? (
+            result ? (
+              <TrajectoryPanel trajectory={result.trajectory ?? []} />
+            ) : (
+              <EmptyResult
+                canCompute={plan.status === 'DRAFT' && canUpdate}
+                onCompute={() => setConfirmAction('compute')}
+                label="尚未计算，暂无 4D 航迹"
+              />
+            )
+          ) : null}
+
+          {tab === 'etops' ? (
+            result ? (
+              <EtopsPanel etops={result.etops ?? null} />
+            ) : (
+              <EmptyResult
+                canCompute={plan.status === 'DRAFT' && canUpdate}
+                onCompute={() => setConfirmAction('compute')}
+                label="尚未计算，暂无 ETOPS 评估"
               />
             )
           ) : null}
@@ -831,6 +874,10 @@ export function PlanDetailPage(): JSX.Element {
                         <SummaryCards result={activeVersionDetail.result} />
                         <WarningsPanel warnings={activeVersionDetail.result.warnings} />
                         <LegsTable legs={activeVersionDetail.result.legs} />
+                        <TrajectoryPanel
+                          trajectory={activeVersionDetail.result.trajectory ?? []}
+                        />
+                        <EtopsPanel etops={activeVersionDetail.result.etops ?? null} />
                         <FuelWeightPanel
                           fuel={activeVersionDetail.result.fuel}
                           weight={activeVersionDetail.result.weight}

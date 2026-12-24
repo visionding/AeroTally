@@ -77,6 +77,13 @@ export const planSchema = z
       .toUpperCase()
       .refine((value) => value === '' || /^[A-Z]{4}$/.test(value), '请输入 4 位 ICAO 机场代码'),
     alternateRadiusNm: requiredInt('备降半径', 50, 500),
+    etopsMinutes: z
+      .number({ invalid_type_error: '请选择 ETOPS 改航时间' })
+      .int('ETOPS 改航时间必须为整数')
+      .refine(
+        (value) => value === 0 || (value >= 60 && value <= 370),
+        'ETOPS 改航时间须为 0（关闭）或 60–370 分钟',
+      ),
   })
   .superRefine((values, ctx) => {
     if (
@@ -150,7 +157,7 @@ const STEP_FIELD_LIST: ReadonlyArray<ReadonlyArray<PlanFieldName>> = [
   ['origin', 'destination', 'etdUtc', 'routeMode', 'routeText'],
   ['aircraftType', 'registration', 'payloadKg', 'costIndex', 'cruiseAltitudeFt'],
   ['fuelPolicyId', 'extraFuelKg'],
-  ['alternateIcao', 'alternateRadiusNm'],
+  ['alternateIcao', 'alternateRadiusNm', 'etopsMinutes'],
   [],
 ];
 
@@ -203,6 +210,7 @@ export function defaultPlanFormValues(): PlanFormValues {
     extraFuelKg: 0,
     alternateIcao: '',
     alternateRadiusNm: 200,
+    etopsMinutes: 0,
   };
 }
 
@@ -219,6 +227,7 @@ export function toFlightPlanInput(values: PlanFormValues): flightplanModels.Flig
     fuelPolicyId: values.fuelPolicyId.trim(),
     extraFuelKg: values.extraFuelKg,
     alternateRadiusNm: values.alternateRadiusNm,
+    etopsMinutes: values.etopsMinutes,
   };
   if (values.routeMode === 'AIRWAY') {
     input.routeText = values.routeText.trim().toUpperCase();
@@ -253,5 +262,6 @@ export function fromFlightPlanInput(
     extraFuelKg: input.extraFuelKg ?? 0,
     alternateIcao: input.alternateIcao ?? '',
     alternateRadiusNm: input.alternateRadiusNm ?? 200,
+    etopsMinutes: input.etopsMinutes ?? 0,
   };
 }

@@ -38,9 +38,11 @@ import {
 import { AirportPicker } from '@/components/plans/AirportPicker';
 import {
   AlternatesWeatherPanel,
+  EtopsPanel,
   FuelWeightPanel,
   LegsTable,
   SummaryCards,
+  TrajectoryPanel,
   WarningsPanel,
 } from '@/components/plans/ResultPanels';
 import { Alert } from '@/components/ui/alert';
@@ -1177,6 +1179,32 @@ export function NewPlanPage(): JSX.Element {
                   />
                 </FieldShell>
 
+                <FieldShell
+                  id="plan-etops"
+                  label="ETOPS 改航时间限制"
+                  optional
+                  error={errors.etopsMinutes?.message}
+                  hint="关闭或 60–370 分钟；演示级评估，不作为放行依据。"
+                >
+                  <Select
+                    id="plan-etops"
+                    aria-invalid={Boolean(errors.etopsMinutes) || undefined}
+                    {...register('etopsMinutes', { valueAsNumber: true })}
+                  >
+                    <option value={0}>关闭</option>
+                    <option value={60}>60 分钟</option>
+                    <option value={90}>90 分钟</option>
+                    <option value={120}>120 分钟</option>
+                    <option value={180}>180 分钟</option>
+                    <option value={240}>240 分钟</option>
+                    {Number.isFinite(values.etopsMinutes) &&
+                    values.etopsMinutes > 0 &&
+                    ![60, 90, 120, 180, 240].includes(values.etopsMinutes) ? (
+                      <option value={values.etopsMinutes}>{values.etopsMinutes} 分钟</option>
+                    ) : null}
+                  </Select>
+                </FieldShell>
+
                 <div className="rounded-lg border border-dashed border-border bg-secondary/30 p-4 text-xs text-muted-foreground md:col-span-2 xl:col-span-1">
                   <p className="flex items-center gap-1.5 font-medium text-foreground">
                     <CloudSun className="h-3.5 w-3.5" aria-hidden />
@@ -1295,6 +1323,13 @@ export function NewPlanPage(): JSX.Element {
                           ? `${values.alternateRadiusNm} NM`
                           : '—',
                       },
+                      {
+                        label: 'ETOPS',
+                        value:
+                          Number.isFinite(values.etopsMinutes) && values.etopsMinutes > 0
+                            ? `${values.etopsMinutes} 分钟`
+                            : '关闭',
+                      },
                     ]}
                   />
                 </div>
@@ -1401,6 +1436,8 @@ export function NewPlanPage(): JSX.Element {
                     <WarningsPanel warnings={previewFresh.warnings} />
                     <FuelWeightPanel fuel={previewFresh.fuel} weight={previewFresh.weight} />
                     <LegsTable legs={previewFresh.legs} />
+                    <TrajectoryPanel trajectory={previewFresh.trajectory ?? []} />
+                    <EtopsPanel etops={previewFresh.etops ?? null} />
                     <AlternatesWeatherPanel
                       alternates={previewFresh.alternates}
                       weather={previewFresh.weather}

@@ -97,6 +97,7 @@ describe('planSchema', () => {
       alternateIcao: 'zbtj',
       alternateRadiusNm: 150,
       extraFuelKg: 500,
+      etopsMinutes: 120,
     });
     const parsed = planSchema.parse(values);
     const input = toFlightPlanInput(parsed);
@@ -107,6 +108,15 @@ describe('planSchema', () => {
     expect(input.alternateIcao).toBe('ZBTJ');
     expect(input.alternateRadiusNm).toBe(150);
     expect(input.extraFuelKg).toBe(500);
+    expect(input.etopsMinutes).toBe(120);
+  });
+
+  it('accepts disabled or 60–370 minute ETOPS and rejects other values', () => {
+    expect(planSchema.safeParse(validValues({ etopsMinutes: 0 })).success).toBe(true);
+    expect(planSchema.safeParse(validValues({ etopsMinutes: 60 })).success).toBe(true);
+    expect(planSchema.safeParse(validValues({ etopsMinutes: 370 })).success).toBe(true);
+    expect(planSchema.safeParse(validValues({ etopsMinutes: 30 })).success).toBe(false);
+    expect(planSchema.safeParse(validValues({ etopsMinutes: 371 })).success).toBe(false);
   });
 
   it('round-trips an API input back to form values', () => {
@@ -124,11 +134,26 @@ describe('planSchema', () => {
       extraFuelKg: 200,
       alternateIcao: 'ZBTJ',
       alternateRadiusNm: 180,
+      etopsMinutes: 180,
     });
     expect(values.etdUtc).toBe('2026-12-24T08:00');
     expect(values.routeMode).toBe('GREAT_CIRCLE');
     expect(values.alternateRadiusNm).toBe(180);
     expect(values.extraFuelKg).toBe(200);
+    expect(values.etopsMinutes).toBe(180);
+
+    const legacy = fromFlightPlanInput({
+      origin: 'ZSPD',
+      destination: 'ZBAA',
+      etdUtc: '2026-12-24T08:00:00Z',
+      routeMode: 'AIRWAY',
+      aircraftType: 'A320',
+      payloadKg: 9000,
+      costIndex: 20,
+      cruiseAltitudeFt: 31000,
+      fuelPolicyId: 'standard-jet',
+    });
+    expect(legacy.etopsMinutes).toBe(0);
   });
 
   it('maps server field names to wizard steps', () => {
@@ -137,6 +162,7 @@ describe('planSchema', () => {
     expect(stepForField('payloadKg')).toBe(2);
     expect(stepForField('fuelPolicyId')).toBe(3);
     expect(stepForField('alternateIcao')).toBe(4);
+    expect(stepForField('etopsMinutes')).toBe(4);
     expect(stepForField('unknown')).toBeNull();
   });
 });
