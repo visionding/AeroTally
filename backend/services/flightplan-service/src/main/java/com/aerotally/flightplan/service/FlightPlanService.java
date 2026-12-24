@@ -18,6 +18,7 @@ import com.aerotally.flightplan.domain.mapper.CalcFailureMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanIdempotencyMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanSnapshotMapper;
+import com.aerotally.flightplan.outbox.OutboxService;
 import com.aerotally.flightplan.generated.model.CalculationPreview;
 import com.aerotally.flightplan.generated.model.CalculationResultView;
 import com.aerotally.flightplan.generated.model.CreateFlightPlanRequest;
@@ -81,6 +82,7 @@ public class FlightPlanService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final MessagePublisher messagePublisher;
+    private final OutboxService outboxService;
     private final OfpRenderer ofpRenderer = new OfpRenderer();
 
     public FlightPlanService(FlightPlanMapper planMapper,
@@ -91,7 +93,8 @@ public class FlightPlanService {
                              QuotaClient quotaClient,
                              ObjectMapper objectMapper,
                              TransactionTemplate transactionTemplate,
-                             MessagePublisher messagePublisher) {
+                             MessagePublisher messagePublisher,
+                             OutboxService outboxService) {
         this.planMapper = planMapper;
         this.snapshotMapper = snapshotMapper;
         this.idempotencyMapper = idempotencyMapper;
@@ -101,6 +104,7 @@ public class FlightPlanService {
         this.objectMapper = objectMapper;
         this.transactionTemplate = transactionTemplate;
         this.messagePublisher = messagePublisher;
+        this.outboxService = outboxService;
     }
 
     private record Actor(long tenantId, long userId) {
@@ -145,6 +149,7 @@ public class FlightPlanService {
                         insertIdempotency(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash,
                                 entity.getId(), detail);
                     }
+                    enqueueAudit(actor, "flightplan.created", detail, null);
                     return detail;
                 });
             } catch (DataIntegrityViolationException ex) {
@@ -176,6 +181,7 @@ public class FlightPlanService {
                     insertIdempotency(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash,
                             entity.getId(), detail);
                 }
+                enqueueAudit(actor, "flightplan.calculated", detail, 1);
                 return detail;
             });
             publishPlanCalculated(actor.tenantId(), calculated);
@@ -207,7 +213,9 @@ public class FlightPlanService {
             throw new ApiException(ErrorCode.CONFLICT, "计划已被修改，请刷新后重试");
         }
         FlightPlanEntity refreshed = planMapper.selectById(plan.getId());
-        return toDetail(refreshed, null);
+        FlightPlanDetail updatedDetail = toDetail(refreshed, null);
+        enqueueAudit(actor, "flightplan.updated", updatedDetail, null);
+        return updatedDetail;
     }
 
     public FlightPlanDetail recalculate(String publicId, String idempotencyKey) {
@@ -250,6 +258,7 @@ public class FlightPlanService {
                     insertIdempotency(actor.tenantId(), TRIGGER_RECALCULATE, normalizedKey, requestHash,
                             plan.getId(), detail);
                 }
+                enqueueAudit(actor, "flightplan.recalculated", detail, nextVersion);
                 return detail;
             });
             publishPlanCalculated(actor.tenantId(), calculated);
@@ -363,6 +372,7 @@ public class FlightPlanService {
         if ("pdf".equals(formatValue)) {
             byte[] pdf = ofpRenderer.renderPdf(doc);
             ByteArrayResource resource = new ByteArrayResource(pdf);
+            enqueueExportAudit(actor, plan, versionNumber, formatValue);
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
                     .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
@@ -372,6 +382,7 @@ public class FlightPlanService {
         }
         byte[] html = ofpRenderer.renderHtml(doc).getBytes(StandardCharsets.UTF_8);
         ByteArrayResource resource = new ByteArrayResource(html);
+        enqueueExportAudit(actor, plan, versionNumber, formatValue);
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_HTML)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
@@ -389,6 +400,7 @@ public class FlightPlanService {
             if (deleted == 0) {
                 throw new ApiException(ErrorCode.CONFLICT, "计划状态已变化，请刷新后重试");
             }
+            enqueuePlanAudit(actor, plan, "flightplan.deleted", Map.of("status", "DRAFT"));
             return new MessageResponse().message("草稿已删除");
         }
         if ("CALCULATED".equals(plan.getStatus())) {
@@ -396,6 +408,7 @@ public class FlightPlanService {
             if (archived == 0) {
                 throw new ApiException(ErrorCode.CONFLICT, "计划状态已变化，请刷新后重试");
             }
+            enqueuePlanAudit(actor, plan, "flightplan.archived", Map.of("status", "ARCHIVED"));
             return new MessageResponse().message("计划已归档");
         }
         throw new ApiException(ErrorCode.CONFLICT, "已归档计划不可再次删除");
@@ -524,6 +537,43 @@ public class FlightPlanService {
             throw new ApiException(ErrorCode.CONFLICT, "幂等键已被使用且请求内容不一致");
         }
         return readJson(existing.responseJson(), FlightPlanDetail.class);
+    }
+
+    private void enqueueAudit(Actor actor, String action, FlightPlanDetail detail, Integer version) {
+        if (detail == null) {
+            return;
+        }
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("planNo", detail.getPlanNo());
+        meta.put("status", detail.getStatus() == null ? null : detail.getStatus().getValue());
+        meta.put("origin", detail.getInput() == null ? null : detail.getInput().getOrigin());
+        meta.put("destination", detail.getInput() == null ? null : detail.getInput().getDestination());
+        meta.put("aircraftType", detail.getInput() == null ? null : detail.getInput().getAircraftType());
+        if (version != null) {
+            meta.put("version", version);
+        }
+        outboxService.enqueueAudit(actor.tenantId(), actor.userId(), action, "flight_plan", detail.getId(), meta);
+    }
+
+    private void enqueueExportAudit(Actor actor, FlightPlanEntity plan, int version, String format) {
+        try {
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("planNo", plan.getPlanNo());
+            meta.put("version", version);
+            meta.put("format", format);
+            outboxService.enqueueAudit(actor.tenantId(), actor.userId(), "flightplan.exported",
+                    "flight_plan", plan.getPublicId(), meta);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to enqueue export audit for plan {}: {}", plan.getPublicId(),
+                    ex.getClass().getSimpleName());
+        }
+    }
+
+    private void enqueuePlanAudit(Actor actor, FlightPlanEntity plan, String action, Map<String, Object> detail) {
+        Map<String, Object> meta = new LinkedHashMap<>(detail);
+        meta.put("planNo", plan.getPlanNo());
+        outboxService.enqueueAudit(actor.tenantId(), actor.userId(), action, "flight_plan",
+                plan.getPublicId(), meta);
     }
 
     private void publishPlanCalculated(long tenantId, FlightPlanDetail detail) {

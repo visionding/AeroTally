@@ -65,7 +65,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "aerotally.outbox.scheduling-enabled=false")
 @AutoConfigureMockMvc
 @ActiveProfiles("memory")
 class FlightPlanApiTest {
@@ -97,6 +97,7 @@ class FlightPlanApiTest {
         jdbcTemplate.update("DELETE FROM flight_plan_idempotency");
         jdbcTemplate.update("DELETE FROM flight_plan_snapshot");
         jdbcTemplate.update("DELETE FROM flight_plan");
+        jdbcTemplate.update("DELETE FROM outbox_event");
         when(navdataClient.fetchContext(anyString(), anyString(), anyString(), anyString(), anyList()))
                 .thenReturn(navdataContext());
         when(aeroInfoClient.fetchBriefing(anyList(), anyList(), anyInt(), any()))
@@ -368,6 +369,15 @@ class FlightPlanApiTest {
                 .contains("\"tenantId\":\"tn_1\"")
                 .contains("\"planId\":\"" + id + "\"")
                 .contains("\"version\":1");
+
+        String outboxPayload = jdbcTemplate.queryForObject(
+                "SELECT CAST(payload AS VARCHAR) FROM outbox_event WHERE event_type = 'flightplan.calculated' "
+                        + "AND aggregate_id = ?", String.class, id);
+        assertThat(outboxPayload).contains("\"event\":\"at-audit-event\"")
+                .contains("\"action\":\"flightplan.calculated\"")
+                .contains("\"resourceId\":\"" + id + "\"")
+                .contains("\"tenantId\":\"tn_1\"")
+                .contains("\"actorId\":\"usr_2\"");
     }
 
     @Test
