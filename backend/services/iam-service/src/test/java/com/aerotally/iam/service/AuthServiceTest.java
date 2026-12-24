@@ -53,6 +53,7 @@ class AuthServiceTest {
     private SelectionTokenStore selectionTokenStore;
     private RevocationStore revocationStore;
     private LoginAttemptService loginAttemptService;
+    private AuditLogService auditLogService;
     private AuthService authService;
 
     @BeforeEach
@@ -66,9 +67,11 @@ class AuthServiceTest {
         selectionTokenStore = mock(SelectionTokenStore.class);
         revocationStore = mock(RevocationStore.class);
         loginAttemptService = mock(LoginAttemptService.class);
+        auditLogService = mock(AuditLogService.class);
         AuthProperties properties = new AuthProperties();
         authService = new AuthService(userAccountMapper, tenantMemberMapper, permissionMapper, passwordEncoder,
-                jwtService, refreshTokenService, selectionTokenStore, revocationStore, loginAttemptService, properties);
+                jwtService, refreshTokenService, selectionTokenStore, revocationStore, loginAttemptService, properties,
+                auditLogService);
 
         when(loginAttemptService.lockRemainingMinutes(anyString(), anyString())).thenReturn(Optional.empty());
         when(jwtService.accessTtl()).thenReturn(Duration.ofMinutes(15));
