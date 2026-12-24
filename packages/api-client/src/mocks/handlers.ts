@@ -870,6 +870,7 @@ function normalizeInput(input: FlightPlanInput): FlightPlanInput {
     routeMode: input.routeMode ?? 'AIRWAY',
     aircraftType: (input.aircraftType ?? '').trim(),
     fuelPolicyId: (input.fuelPolicyId ?? '').trim(),
+    etopsMinutes: input.etopsMinutes ?? 0,
   };
   if (input.routeMode === 'AIRWAY') {
     next.routeText = (input.routeText ?? '').trim().toUpperCase();

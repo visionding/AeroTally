@@ -1041,6 +1041,13 @@ components:
           maximum: 500
           default: 200
           example: 200
+        etopsMinutes:
+          type: integer
+          minimum: 0
+          maximum: 370
+          default: 0
+          example: 120
+          description: ETOPS 改航时间限制（分钟）；0 表示关闭评估，非 0 时仅接受 60–370。演示级评估，不作为签派放行依据
     CalculateFlightPlanRequest:
       type: object
       required: [input]
@@ -1230,6 +1237,112 @@ components:
           format: int64
         altitudeFt:
           type: integer
+    TrajectoryPoint:
+      type: object
+      description: 演示级 4D 航迹点：时间由 ETD 加各航段累计飞行时间推算，高度为简化剖面（起降点 0 ft，航路点巡航高度），不含爬升/下降与时间约束
+      required: [seq, ident, lat, lon, timeUtc, elapsedMin, altitudeFt, phase]
+      properties:
+        seq:
+          type: integer
+          example: 1
+        ident:
+          type: string
+          example: ZSPD
+        lat:
+          type: number
+          example: 31.1443
+        lon:
+          type: number
+          example: 121.8083
+        timeUtc:
+          type: string
+          format: date-time
+          example: '2026-12-23T08:00:00Z'
+        elapsedMin:
+          type: number
+          example: 0
+          description: 相对 ETD 的累计时间（分钟）
+        altitudeFt:
+          type: integer
+          example: 0
+        phase:
+          type: string
+          enum: [ORIGIN, ENROUTE, DESTINATION]
+    EtopsCriticalPoint:
+      type: object
+      description: 航路上距最近合格 ETOPS 备降场最远的采样点
+      required: [lat, lon, elapsedMin, nearestIcao, nearestDistanceNm, nearestTimeMin]
+      properties:
+        lat:
+          type: number
+        lon:
+          type: number
+        elapsedMin:
+          type: number
+        nearestIcao:
+          type: string
+        nearestDistanceNm:
+          type: number
+        nearestTimeMin:
+          type: number
+    EtopsAlternate:
+      type: object
+      required: [icao, name, distanceToRouteNm, runwayLengthM, weatherOk]
+      properties:
+        icao:
+          type: string
+        name:
+          type: string
+        distanceToRouteNm:
+          type: number
+        runwayLengthM:
+          type: integer
+        weatherOk:
+          type: boolean
+    EtopsResult:
+      type: object
+      description: 演示级 ETOPS 评估：按 0.85 × 成本指数修正后真空速作为单发改航速度（静风），沿航路每 50 NM 采样并检查最近合格机场（跑道长度满足机型要求）。不计算 ETOPS 燃油、进入/退出点与等时点
+      required:
+        - enabled
+        - ruleTimeMin
+        - diversionSpeedKt
+        - radiusNm
+        - maxDiversionDistanceNm
+        - maxDiversionTimeMin
+        - withinLimit
+        - suitableAirportCount
+        - criticalPoint
+        - alternates
+      properties:
+        enabled:
+          type: boolean
+        ruleTimeMin:
+          type: integer
+          example: 120
+        diversionSpeedKt:
+          type: number
+          example: 382.5
+        radiusNm:
+          type: number
+          example: 765.0
+        maxDiversionDistanceNm:
+          type: number
+          nullable: true
+        maxDiversionTimeMin:
+          type: number
+          nullable: true
+        withinLimit:
+          type: boolean
+        suitableAirportCount:
+          type: integer
+        criticalPoint:
+          allOf:
+            - $ref: '#/components/schemas/EtopsCriticalPoint'
+          nullable: true
+        alternates:
+          type: array
+          items:
+            $ref: '#/components/schemas/EtopsAlternate'
     AlternateResult:
       type: object
       required: [rank, icao, name, distanceNm, weatherOk, score, reason]
@@ -1361,6 +1474,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LegResult'
+        trajectory:
+          type: array
+          description: 4D 航迹点（演示级）；旧版本快照可能缺失
+          items:
+            $ref: '#/components/schemas/TrajectoryPoint'
+        etops:
+          allOf:
+            - $ref: '#/components/schemas/EtopsResult'
+          description: ETOPS 评估（演示级）；旧版本快照可能缺失
         alternates:
           type: array
           items:
