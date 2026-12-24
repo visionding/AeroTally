@@ -380,7 +380,7 @@
 - **服务健康**：5 个服务名、状态（UP/DEGRADED/DOWN）、延迟、检查时间与详情；`GET /api/v1/monitor/services` 可用于单独刷新/排查。
 - **当前 AIRAC 周期**：生效周期元数据与机场/跑道/航路点/航路/机型/燃油政策数量。
 - **同步任务**（`GET /api/v1/monitor/jobs`）：dataset、provider、status、lastSuccessAt、耗时、拉取/失败计数；aero-info 不可用时展示降级提示。
-- **计算任务**（`GET /api/v1/monitor/calc-tasks`）：支持 from/to（ISO 8601 UTC，缺省近 24h）筛选；展示排队/运行/成功/失败统计、失败率、P95 耗时与最近失败列表（错误码、错误信息、planNo/planId、发生时间、traceId）；flightplan 不可用时降级为空。
+- **计算任务**（`GET /api/v1/monitor/calc-tasks`）：支持 from/to（ISO 8601 UTC，缺省近 24h）筛选；展示排队/运行（时间范围内创建的 `calc_job` 当前状态数）、成功/失败统计（失败包含异步任务失败）、失败率、P95 耗时与最近失败列表（错误码、错误信息、planNo/planId、发生时间、traceId）；flightplan 不可用时降级为空。
 - **API 用量**（`GET /api/v1/monitor/api-usage`）：支持 from/to（缺省近 7 天）与 `groupBy=TENANT|DAY` 筛选，展示合计与按租户/按日汇总表。**P0 以审计事件（`audit_log`）近似统计 API 调用量，不代表全部请求流量；请求级计数/网关指标接入为 P1。**
 - **交互**：手动刷新；自动刷新 30s（默认开启，可关闭，偏好保存在本地 localStorage，Dashboard 与监控页共用）；时间范围筛选；失败列表行内展示错误信息与 traceId。
 - **权限**：`monitor:read`。
