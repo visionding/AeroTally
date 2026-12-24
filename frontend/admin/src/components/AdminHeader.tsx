@@ -13,7 +13,8 @@ type AdminNavKey =
   | 'tenants'
   | 'subscription-plans'
   | 'users'
-  | 'audit';
+  | 'audit'
+  | 'settings';
 
 export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
   const navigate = useNavigate();
@@ -25,6 +26,7 @@ export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
     (me?.permissions.includes('navdata:read') ?? false) ||
     (me?.permissions.includes('navdata:write') ?? false);
   const canTemplates = me?.permissions.includes('navdata:write') ?? false;
+  const canSettings = me?.permissions.includes('setting:manage') ?? false;
 
   const handleLogout = async () => {
     await signOut();
@@ -105,6 +107,15 @@ export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
               onClick={() => navigate('/audit')}
             >
               审计日志
+            </Button>
+          ) : null}
+          {canSettings ? (
+            <Button
+              theme={active === 'settings' ? 'light' : 'borderless'}
+              size="small"
+              onClick={() => navigate('/settings')}
+            >
+              系统配置
             </Button>
           ) : null}
         </nav>
