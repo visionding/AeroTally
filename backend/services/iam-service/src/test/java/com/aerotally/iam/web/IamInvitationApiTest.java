@@ -106,6 +106,7 @@ class IamInvitationApiTest {
         assertThat(created.path("invitation").path("roleCode").asText()).isEqualTo("DISPATCHER");
         assertThat(created.path("invitation").path("roleName").asText()).isEqualTo("签派员");
         assertThat(created.path("invitation").path("status").asText()).isEqualTo("PENDING");
+        assertThat(created.path("emailDelivery").asText()).isEqualTo("DISABLED");
         assertThat(OffsetDateTime.parse(created.path("invitation").path("expiresAt").asText()))
                 .isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusDays(6))
                 .isBefore(OffsetDateTime.now(ZoneOffset.UTC).plusDays(8));
