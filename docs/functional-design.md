@@ -312,7 +312,7 @@
 - **KPI 卡**：租户总数/活跃数、活跃用户数、本月计算用量（used/quota 与配额利用率）、近 24h 成功/失败数与失败率、P95 耗时。
 - **服务健康**：5 个服务（gateway/iam/navdata/aero-info/flightplan）状态（UP/DOWN/DEGRADED + 延迟/详情），来自 Actuator 健康探针。
 - **当前 AIRAC 周期**：生效周期的 AIRAC 代码、状态、生效时间与机场/跑道/航路点/航路/机型/燃油政策数量（来自 navdata）。
-- **最近同步任务**：dataset/provider/status/拉取与失败计数/耗时/开始时间；aero-info 以最近同步记录提供（P0 为进程内近期记录，重启后清空）。
+- **最近同步任务**：dataset/provider/status/拉取与失败计数/耗时/开始时间；aero-info 以最近同步记录提供（持久化于 `sync_run` 表，按开始时间倒序）。
 - **最近审计**（5 条）：时间、动作、租户、操作人、结果。
 - **快捷入口**：运行监控、租户管理、套餐与订阅、平台用户、审计日志（按权限展示）。
 - **降级提示**：计算统计、同步任务或 AIRAC 周期依赖不可用时展示 warning banner 并标记降级区块，页面不整体失败。
@@ -597,7 +597,7 @@ stateDiagram-v2
 | `POST /internal/v1/quota/try-consume` | flightplan → iam | 持久化前扣 1 次。预览不调用。幂等键去重 |
 | `GET /internal/v1/tenant-plan-stats` | iam → flightplan | 工作台：草稿/已计算计数、最近 5 条计划 |
 | `GET /internal/v1/ops/calc-stats` | iam → flightplan | 监控：成功/失败数、失败率、P95 耗时、最近失败列表（from/to 可选，缺省近 24h，最大 366 天） |
-| `GET /internal/v1/ops/sync-runs` | iam → aero-info | 监控：最近气象与 NOTAM 同步记录（进程内有界 100 条，`upserted=0`，重启后清空） |
+| `GET /internal/v1/ops/sync-runs` | iam → aero-info | 监控：最近气象与 NOTAM 同步记录（持久化 `sync_run` 表，`upserted=0`，按 `startedAt` 倒序） |
 | `GET /internal/v1/ops/cycle` | iam → navdata | 监控：当前 ACTIVE AIRAC 周期及机场/跑道/航路点/航路/机型/燃油政策数量 |
 
 ---
