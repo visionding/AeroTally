@@ -197,7 +197,8 @@ class IamAuditApiTest {
         assertThat(csv).startsWith("﻿时间(UTC)");
         assertThat(csv).contains("team.invitation.created");
         assertThat(csv).contains("'=cmd");
-        assertThat(csv).contains("\"{\"\"email\"\":\"\"alice@demo.aero\"\",");
+        assertThat(csv).contains("\"\"email\"\":\"\"alice@demo.aero\"\"");
+        assertThat(csv).contains("\"\"note\"\":\"\"a,b");
         assertThat(csv).doesNotContain("login.failure");
 
         mockMvc.perform(post("/api/v1/audit-logs/export")
