@@ -374,9 +374,10 @@ flowchart LR
 
 - **错误码**：`common-core` `ErrorCode` 新增 `CALC_BUSY`（429）并登记到业务错误表；`GlobalExceptionHandler` 对 `CALC_BUSY` 统一附加 `Retry-After: 2` 响应头，保持统一错误信封。
 - **Bulkhead**：`CalculationService` 内公平 `Semaphore`，配置项 `aerotally.calculation.bulkhead-permits`（默认 0 表示 `max(2, availableProcessors × 2)`）与 `aerotally.calculation.bulkhead-wait-ms`（默认 0）；获取失败抛出 `ApiException(ErrorCode.CALC_BUSY, "计算服务繁忙，请稍后重试")`；处理完成/异常均在 finally 释放 permit。
-- **单飞**：`prepare` 完成输入规范化与机号校验后按 `tenantId` + 规范化输入计算 SHA-256 key；首个请求执行计算并完成 `CompletableFuture`，同 key 并发请求等待同一 future（异常原样传播，不重复调用 navdata/aero-info），结束时移除占位键避免内存泄漏。
-- **配置**：flightplan-service `application.yml` 增加 `aerotally.calculation.*` 配置项与环境变量 `CALC_BULKHEAD_PERMITS` / `CALC_BULKHEAD_WAIT_MS`。
-- **测试**：`CalculationServiceTest` 覆盖并发相同输入仅调用一次 `fetchContext` 且共享结果、permit 用尽返回 429 `CALC_BUSY`、失败后占位清理可重试、`CALC_BUSY` 映射为 429 并带 `Retry-After: 2` 响应头。
+- **单飞**：`prepare` 完成输入规范化与机号校验后按 `tenantId` + 规范化输入计算 SHA-256 key；首个请求执行计算并完成 `CompletableFuture`（正常/异常/Error 均完成 future，结束时移除占位键），同 key 并发请求在 `single-flight-timeout-ms`（默认 8000ms）内等待同一 future，超时或中断返回 429 `CALC_BUSY` 并清理未完成占位；跟随请求获得输入与结果的独立深拷贝（Jackson 转换），`withVersion` 返回副本而非原地修改共享结果，异常原样传播且不重复调用 navdata/aero-info。
+- **上游超时**：`FlightplanClientConfig` 为 navdata/aero-info/iam RestClient 配置 `SimpleClientHttpRequestFactory` 连接/读取超时（`aerotally.clients.connect-timeout-ms` 默认 2000、`read-timeout-ms` 默认 5000，环境变量 `CLIENT_CONNECT_TIMEOUT_MS` / `CLIENT_READ_TIMEOUT_MS`），防止上游挂起长期占用 permit 或阻塞跟随请求。
+- **配置**：flightplan-service `application.yml` 增加 `aerotally.calculation.*`（含 `single-flight-timeout-ms`，环境变量 `CALC_SINGLE_FLIGHT_TIMEOUT_MS`）与 `aerotally.clients.*-timeout-ms`。
+- **测试**：`CalculationServiceTest` 覆盖并发相同输入仅调用一次 `fetchContext` 且各请求获得独立结果副本、permit 用尽返回 429 `CALC_BUSY`、跟随等待超时返回 `CALC_BUSY`、`withVersion` 不修改原结果、失败后占位清理可重试、`CALC_BUSY` 映射为 429 并带 `Retry-After: 2` 响应头。
 
 ---
 
@@ -436,7 +437,7 @@ sequenceDiagram
 - **无状态水平扩展**：`flightplan-service` 无本地会话；网关 + Nacos 负载均衡；HPA 按 CPU/RPS/队列深度扩缩。
 - **线程模型**：I/O 段启用 Java 21 虚拟线程（`spring.threads.virtual.enabled=true`）避免阻塞浪费；**计算段用进程内公平信号量 Bulkhead 隔离**（`CalculationService`，`aerotally.calculation.bulkhead-permits`，默认 `max(2, 核数 × 2)`；`aerotally.calculation.bulkhead-wait-ms` 默认 0 立即拒绝），获取失败返回 429 `CALC_BUSY` 且响应头 `Retry-After: 2`，不占满 Tomcat/Web 线程；校验在获取 permit 之前完成。Resilience4j/独立线程池为后续可选演进。
 - **幂等**：`Idempotency-Key` + Redis `SET NX`（value = 处理中/结果摘要，TTL 24 h）；重复请求返回同一结果或 409（处理中）；key 按租户隔离。
-- **结果缓存与单飞**：本地 single-flight（`CalculationService.prepare`，`ConcurrentHashMap<String, CompletableFuture<PreparedCalculation>>`），key 为租户 ID + 规范化输入的 SHA-256，同 key 并发请求合并为一次 navdata/气象读取与计算，异常同步传播并在结束后清理占位；跨 pod 的 Redis 结果缓存（`calcKey` 含 AIRAC/气象/政策版本）与 Redisson 分布式锁为后续优化项（P1）。
+- **结果缓存与单飞**：本地 single-flight（`CalculationService.prepare`，`ConcurrentHashMap<String, CompletableFuture<PreparedCalculation>>`），key 为租户 ID + 规范化输入的 SHA-256，同 key 并发请求合并为一次 navdata/气象读取与计算；跟随请求等待受 `single-flight-timeout-ms`（默认 8000ms）限制，超时/中断返回 429 `CALC_BUSY` 并清理未完成占位；每个跟随请求获得结果与输入的独立深拷贝，`withVersion` 也返回副本，避免共享可变对象；上游 RestClient 配置连接/读取超时（默认 2s/5s）。跨 pod 的 Redis 结果缓存（`calcKey` 含 AIRAC/气象/政策版本）与 Redisson 分布式锁为后续优化项（P1）。
 - **上下文批取**：navdata `calc-context`（机场 + 航路 + 机型 + 燃油政策）一次返回；aero-info `aero-briefing`（气象 + NOTAM）一次返回。navdata 快照可在 M4 之后按 AIRAC 版本放进 Caffeine。
 - **持久化优化**：`reWriteBatchedInserts=true`；腿/备降批量 insert；单事务短写；预览计算 `persist=false` 只写缓存，避免高频写放大；快照 JSONB 一次写入。
 - **计算纯函数化**：输入 → 输出无共享可变状态；策略模式替换算法实现（性能/燃油/备降）；便于单测与并行。
