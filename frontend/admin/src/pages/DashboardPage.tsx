@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banner, Button, Card, Layout, Spin, Table, Tag, Typography } from '@douyinfe/semi-ui';
+import { Banner, Button, Card, Layout, Spin, Switch, Table, Tag, Typography } from '@douyinfe/semi-ui';
 import type { ColumnProps } from '@douyinfe/semi-ui/lib/es/table/interface';
 import {
   getAdminDashboardSummary,
@@ -10,6 +10,7 @@ import {
 } from '@aerotally/api-client';
 import { useAuthStore } from '@/app/auth';
 import { AdminHeader } from '@/components/AdminHeader';
+import { autoRefreshInterval, useAutoRefreshPreference } from '@/lib/auto-refresh';
 import { resolveApiError } from '@/lib/api-error';
 import { formatDurationMs, formatRatioAsPercent, formatUtc } from '@/lib/format';
 import {
@@ -137,10 +138,13 @@ export function DashboardPage(): JSX.Element {
   const canAudit = me?.permissions.includes('audit:read') ?? false;
   const canMonitor = me?.permissions.includes('monitor:read') ?? false;
 
+  const [autoRefresh, setAutoRefresh] = useAutoRefreshPreference();
+
   const summaryQuery = useQuery({
     queryKey: ['monitor', 'dashboard-summary'],
     queryFn: () => getAdminDashboardSummary(),
     enabled: canMonitor,
+    refetchInterval: autoRefreshInterval(autoRefresh),
   });
   const summary = summaryQuery.data?.data;
   const degradedSections = summary?.degradedSections ?? [];
@@ -165,6 +169,17 @@ export function DashboardPage(): JSX.Element {
             </div>
           </div>
           <div className="toolbar-actions">
+            {canMonitor ? (
+              <label className="auto-refresh-toggle">
+                <Switch
+                  size="small"
+                  checked={autoRefresh}
+                  onChange={(checked) => setAutoRefresh(checked)}
+                  aria-label="自动刷新（30s）"
+                />
+                <Text size="small">自动刷新（30s）</Text>
+              </label>
+            ) : null}
             {canMonitor ? <Button onClick={() => navigate('/monitor')}>运行监控</Button> : null}
             <Button
               theme="solid"

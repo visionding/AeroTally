@@ -8,6 +8,7 @@ import {
   Layout,
   Select,
   Spin,
+  Switch,
   Table,
   Tag,
   Toast,
@@ -27,6 +28,7 @@ import {
 } from '@aerotally/api-client';
 import { useAuthStore } from '@/app/auth';
 import { AdminHeader } from '@/components/AdminHeader';
+import { autoRefreshInterval, useAutoRefreshPreference } from '@/lib/auto-refresh';
 import { resolveApiError } from '@/lib/api-error';
 import { formatDurationMs, formatRatioAsPercent, formatUtc } from '@/lib/format';
 import {
@@ -269,16 +271,20 @@ export function MonitorPage(): JSX.Element {
   const [calcApplied, setCalcApplied] = useState<RangeInput>(EMPTY_RANGE);
   const [usageFilters, setUsageFilters] = useState<UsageInput>(DEFAULT_USAGE);
   const [usageApplied, setUsageApplied] = useState<UsageInput>(DEFAULT_USAGE);
+  const [autoRefresh, setAutoRefresh] = useAutoRefreshPreference();
+  const refreshInterval = autoRefreshInterval(autoRefresh);
 
   const overviewQuery = useQuery({
     queryKey: ['monitor', 'overview'],
     queryFn: () => getMonitorOverview(),
     enabled: canMonitor,
+    refetchInterval: refreshInterval,
   });
   const jobsQuery = useQuery({
     queryKey: ['monitor', 'jobs', 20],
     queryFn: () => listMonitorJobs({ limit: 20 }),
     enabled: canMonitor,
+    refetchInterval: refreshInterval,
   });
   const calcQuery = useQuery({
     queryKey: ['monitor', 'calc-tasks', calcApplied],
@@ -288,6 +294,7 @@ export function MonitorPage(): JSX.Element {
         ...(calcApplied.to ? { to: calcApplied.to } : {}),
       }),
     enabled: canMonitor,
+    refetchInterval: refreshInterval,
   });
   const usageQuery = useQuery({
     queryKey: ['monitor', 'api-usage', usageApplied],
@@ -298,6 +305,7 @@ export function MonitorPage(): JSX.Element {
         groupBy: usageApplied.groupBy,
       }),
     enabled: canMonitor,
+    refetchInterval: refreshInterval,
   });
 
   const overview = overviewQuery.data?.data;
@@ -367,9 +375,20 @@ export function MonitorPage(): JSX.Element {
               计算任务、同步任务、服务健康、AIRAC 周期与 API 调用统计
             </div>
           </div>
-          <Button onClick={handleRefresh} loading={overviewQuery.isFetching}>
-            刷新
-          </Button>
+          <div className="toolbar-actions">
+            <label className="auto-refresh-toggle">
+              <Switch
+                size="small"
+                checked={autoRefresh}
+                onChange={(checked) => setAutoRefresh(checked)}
+                aria-label="自动刷新（30s）"
+              />
+              <Text size="small">自动刷新（30s）</Text>
+            </label>
+            <Button onClick={handleRefresh} loading={overviewQuery.isFetching}>
+              刷新
+            </Button>
+          </div>
         </div>
 
         {overviewQuery.isError ? (
