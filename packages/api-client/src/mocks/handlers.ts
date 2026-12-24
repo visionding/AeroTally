@@ -13,6 +13,10 @@ import type {
   TenantOption,
   TenantRef,
   UserSummary,
+  ApiKey,
+  ApiKeyScope,
+  Webhook,
+  WebhookEvent,
 } from '../generated/model';
 import type {
   CalculationResultView,
@@ -23,6 +27,10 @@ import type {
   FlightPlanDetail,
   FlightPlanInput,
   FlightPlanListItem,
+  CompareMetric,
+  CompareLegDiff,
+  CompareAlternateDiff,
+  FlightPlanCompare,
   PlanVersionDetail,
   PlanVersionSummary,
   UpdateFleetAircraftRequest,
@@ -348,6 +356,100 @@ const mockTeamMembers: MockTeamMember[] = [
   },
 ];
 let mockTeamMemberCounter = 5;
+
+interface MockApiKey extends ApiKey {
+  tenantCode: string;
+}
+
+interface MockWebhook extends Webhook {
+  tenantCode: string;
+}
+
+const ALLOWED_API_KEY_SCOPES: ApiKeyScope[] = [
+  'flightplan:read',
+  'flightplan:create',
+  'flightplan:update',
+  'flightplan:delete',
+  'flightplan:export',
+  'fleet:read',
+  'fleet:write',
+  'navdata:read',
+];
+const ALLOWED_WEBHOOK_EVENTS: WebhookEvent[] = ['at-plan-calculated', 'at-calc-finished'];
+
+const mockApiKeys: MockApiKey[] = [
+  {
+    id: 'ak_1',
+    tenantCode: 'demo',
+    name: '签派系统集成（演示）',
+    prefix: 'atk_demo1234',
+    scopes: ['flightplan:read', 'flightplan:create', 'fleet:read'],
+    expiresAt: '2027-06-30T00:00:00Z',
+    lastUsedAt: '2026-12-23T09:12:00Z',
+    status: 'ACTIVE',
+    createdAt: '2026-11-25T04:00:00Z',
+  },
+];
+let mockApiKeyCounter = 1;
+
+const mockWebhooks: MockWebhook[] = [
+  {
+    id: 'wh_1',
+    tenantCode: 'demo',
+    url: 'https://hooks.example.com/aerotally/plan-calculated',
+    events: ['at-plan-calculated'],
+    status: 'ACTIVE',
+    createdAt: '2026-11-26T06:20:00Z',
+    updatedAt: '2026-11-26T06:20:00Z',
+  },
+];
+let mockWebhookCounter = 1;
+
+function stripTenant<T extends { tenantCode: string }>(item: T): Omit<T, 'tenantCode'> {
+  const { tenantCode: _tenantCode, ...rest } = item;
+  return rest;
+}
+
+function randomHex(bytes: number): string {
+  const values = new Uint8Array(bytes);
+  for (let index = 0; index < bytes; index += 1) {
+    values[index] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(values, (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+function generateSecret(prefix: string): string {
+  return `${prefix}${randomHex(24)}`;
+}
+
+function isAllowedWebhookUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host === '::1'
+  ) {
+    return false;
+  }
+  return true;
+}
 
 interface MockSubscriptionState {
   tenantCode: string;
@@ -677,7 +779,7 @@ function seedPlan(seed: {
   const updatedAt = versions.length > 0 ? versions[versions.length - 1].calculatedAt : createdAt;
   mockPlanCounter += 1;
   mockPlans.push({
-    id: `fp_seed_${mockPlanCounter}`,
+    id: `fp_${mockPlanCounter}`,
     planNo: `FP-${createdAt.slice(0, 10).replace(/-/g, '')}-${seed.suffix}`,
     tenantCode: 'demo',
     status: seed.status,
@@ -1962,5 +2064,352 @@ export const handlers = [
         'Content-Disposition': `inline; filename="${filename}.html"`,
       },
     });
+  }),
+  http.post('*/api/v1/flight-plans/compare', async ({ request }) => {
+    const auth = authenticate(request, 'flightplan:read');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as
+      | { left?: { planId?: string; version?: number | null }; right?: { planId?: string; version?: number | null } }
+      | null;
+    if (!body?.left?.planId || !body?.right?.planId) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'left', message: 'left 与 right 均需提供 planId' },
+      ]);
+    }
+    const resolveSide = (
+      ref: { planId?: string; version?: number | null },
+      field: string,
+    ): { plan: StoredPlan; snapshot: StoredVersion } | ReturnType<typeof error> => {
+      const planId = String(ref.planId ?? '');
+      if (!/^fp_[1-9][0-9]*$/.test(planId)) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: `${field}.planId`, message: 'planId 格式无效' },
+        ]);
+      }
+      if (ref.version != null && (!Number.isInteger(ref.version) || ref.version < 1)) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: `${field}.version`, message: 'version 必须为大于等于 1 的整数' },
+        ]);
+      }
+      const plan = findPlan(auth.tenantCode, planId);
+      if (!plan) return error(404, 'NOT_FOUND', '计划不存在或无权访问');
+      const targetVersion = ref.version ?? plan.version;
+      if (plan.status === 'DRAFT' || plan.versions.length === 0 || targetVersion < 1) {
+        return error(409, 'CONFLICT', '计划尚未计算，无法对比');
+      }
+      const snapshot = plan.versions.find((item) => item.version === targetVersion);
+      if (!snapshot) return error(404, 'NOT_FOUND', '版本不存在');
+      return { plan, snapshot };
+    };
+    const leftResolved = resolveSide(body.left, 'left');
+    if ('status' in leftResolved) return leftResolved;
+    const rightResolved = resolveSide(body.right, 'right');
+    if ('status' in rightResolved) return rightResolved;
+
+    const metric = (key: string, left: number, right: number): CompareMetric => {
+      const delta = Math.round((right - left) * 1e6) / 1e6;
+      return { key, left, right, delta: delta === 0 ? 0 : delta };
+    };
+    const summarize = (
+      left: Record<string, number>,
+      right: Record<string, number>,
+      keys: string[],
+    ): CompareMetric[] => keys.map((key) => metric(key, left[key] ?? 0, right[key] ?? 0));
+    const summaryKeys = [
+      'distanceNm',
+      'flightTimeMin',
+      'blockTimeMin',
+      'takeoffFuelKg',
+      'tripFuelKg',
+      'landingFuelKg',
+    ];
+    const fuelKeys = [
+      'taxiKg',
+      'tripKg',
+      'contingencyKg',
+      'alternateKg',
+      'finalReserveKg',
+      'extraKg',
+      'tankeringKg',
+      'takeoffFuelKg',
+      'landingFuelKg',
+    ];
+    const weightKeys = [
+      'dowKg',
+      'zfwKg',
+      'towKg',
+      'lwKg',
+      'mtowKg',
+      'mlwKg',
+      'mzfwKg',
+      'maxFuelKg',
+      'maxPayloadKg',
+    ];
+    const legLeft = leftResolved.snapshot.result.legs;
+    const legRight = rightResolved.snapshot.result.legs;
+    const legFields: Array<keyof (typeof legLeft)[number]> = [
+      'from',
+      'to',
+      'airway',
+      'distanceNm',
+      'trueCourseDeg',
+      'windDirDeg',
+      'windKt',
+      'groundSpeedKt',
+      'timeMin',
+      'fuelKg',
+      'altitudeFt',
+    ];
+    const legs: CompareLegDiff[] = [];
+    const legCount = Math.max(legLeft.length, legRight.length);
+    for (let index = 0; index < legCount; index += 1) {
+      const left = legLeft[index];
+      const right = legRight[index];
+      if (!left && right) {
+        legs.push({ status: 'ADDED', changedFields: [], right });
+      } else if (left && !right) {
+        legs.push({ status: 'REMOVED', changedFields: [], left });
+      } else if (left && right) {
+        const changedFields = legFields.filter((field) => left[field] !== right[field]);
+        legs.push({
+          status: changedFields.length > 0 ? 'CHANGED' : 'UNCHANGED',
+          changedFields,
+          left,
+          right,
+        });
+      }
+    }
+    const leftAlts = new Map(leftResolved.snapshot.result.alternates.map((item) => [item.icao, item]));
+    const rightAlts = new Map(rightResolved.snapshot.result.alternates.map((item) => [item.icao, item]));
+    const altIcaos = [...leftAlts.keys(), ...[...rightAlts.keys()].filter((icao) => !leftAlts.has(icao))];
+    const altFields: Array<keyof (typeof leftResolved.snapshot.result.alternates)[number]> = [
+      'rank',
+      'name',
+      'distanceNm',
+      'weatherOk',
+      'score',
+      'reason',
+    ];
+    const alternates: CompareAlternateDiff[] = [];
+    for (const icao of altIcaos) {
+      const left = leftAlts.get(icao);
+      const right = rightAlts.get(icao);
+      if (!left && right) {
+        alternates.push({ icao, status: 'ADDED', changedFields: [], right });
+      } else if (left && !right) {
+        alternates.push({ icao, status: 'REMOVED', changedFields: [], left });
+      } else if (left && right) {
+        const changedFields = altFields.filter((field) => left[field] !== right[field]);
+        alternates.push({
+          icao,
+          status: changedFields.length > 0 ? 'CHANGED' : 'UNCHANGED',
+          changedFields,
+          left,
+          right,
+        });
+      }
+    }
+    const leftResult = leftResolved.snapshot.result;
+    const rightResult = rightResolved.snapshot.result;
+    const side = (plan: StoredPlan, snapshot: StoredVersion) => ({
+      planId: plan.id,
+      planNo: plan.planNo,
+      version: snapshot.version,
+      origin: snapshot.input.origin,
+      destination: snapshot.input.destination,
+      aircraftType: snapshot.input.aircraftType,
+      registration: snapshot.input.registration ?? null,
+      etdUtc: snapshot.input.etdUtc,
+      calculatedAt: snapshot.calculatedAt,
+      navdataCycle: snapshot.navdataCycle,
+    });
+    const compare: FlightPlanCompare = {
+      left: side(leftResolved.plan, leftResolved.snapshot),
+      right: side(rightResolved.plan, rightResolved.snapshot),
+      summary: summarize(
+        leftResult.summary as unknown as Record<string, number>,
+        rightResult.summary as unknown as Record<string, number>,
+        summaryKeys,
+      ),
+      legs,
+      fuel: summarize(
+        leftResult.fuel as unknown as Record<string, number>,
+        rightResult.fuel as unknown as Record<string, number>,
+        fuelKeys,
+      ),
+      weight: {
+        items: summarize(
+          leftResult.weight as unknown as Record<string, number>,
+          rightResult.weight as unknown as Record<string, number>,
+          weightKeys,
+        ),
+        leftLimitsOk: leftResult.weight.limitsOk,
+        rightLimitsOk: rightResult.weight.limitsOk,
+        leftLimitingFactor: leftResult.weight.limitingFactor ?? null,
+        rightLimitingFactor: rightResult.weight.limitingFactor ?? null,
+      },
+      alternates,
+    };
+    return HttpResponse.json(ok(compare));
+  }),
+
+  http.get('*/api/v1/api-keys', ({ request }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const items = mockApiKeys
+      .filter((item) => item.tenantCode === auth.tenantCode)
+      .map((item) => stripTenant(item));
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.post('*/api/v1/api-keys', async ({ request }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as
+      | { name?: string; scopes?: ApiKeyScope[]; expiresAt?: string | null }
+      | null;
+    const issues: MockValidationIssue[] = [];
+    const name = (body?.name ?? '').trim();
+    if (!name || name.length > 50) {
+      issues.push({ field: 'name', message: '名称必填且不超过 50 个字符' });
+    }
+    const scopes = Array.isArray(body?.scopes) ? body.scopes : [];
+    if (scopes.length === 0) {
+      issues.push({ field: 'scopes', message: '至少选择一个权限范围' });
+    } else if (scopes.some((scope) => !ALLOWED_API_KEY_SCOPES.includes(scope))) {
+      issues.push({ field: 'scopes', message: '包含不支持的权限范围' });
+    }
+    let expiresAt: string | null = null;
+    if (body?.expiresAt) {
+      const parsed = new Date(body.expiresAt);
+      if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+        issues.push({ field: 'expiresAt', message: '过期时间必须晚于当前时间' });
+      } else {
+        expiresAt = parsed.toISOString();
+      }
+    }
+    if (issues.length > 0) return validationError(issues);
+    mockApiKeyCounter += 1;
+    const prefix = `atk_${randomHex(4)}`;
+    const secret = `${prefix}_${generateSecret('')}`;
+    const apiKey: MockApiKey = {
+      id: `ak_${mockApiKeyCounter}`,
+      tenantCode: auth.tenantCode,
+      name,
+      prefix,
+      scopes: [...new Set(scopes)],
+      expiresAt,
+      lastUsedAt: null,
+      status: 'ACTIVE',
+      createdAt: new Date().toISOString(),
+    };
+    mockApiKeys.push(apiKey);
+    return HttpResponse.json(ok({ apiKey: stripTenant(apiKey), secret }));
+  }),
+
+  http.delete('*/api/v1/api-keys/:id', ({ request, params }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const item = mockApiKeys.find(
+      (key) => key.tenantCode === auth.tenantCode && key.id === String(params.id ?? ''),
+    );
+    if (!item) return error(404, 'NOT_FOUND', 'API Key 不存在');
+    if (item.status !== 'REVOKED') item.status = 'REVOKED';
+    return HttpResponse.json(ok({ message: 'API Key 已吊销' }));
+  }),
+
+  http.get('*/api/v1/webhooks', ({ request }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const items = mockWebhooks
+      .filter((item) => item.tenantCode === auth.tenantCode)
+      .map((item) => stripTenant(item));
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.post('*/api/v1/webhooks', async ({ request }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as
+      | { url?: string; events?: WebhookEvent[] }
+      | null;
+    const issues: MockValidationIssue[] = [];
+    const url = (body?.url ?? '').trim();
+    if (!url || url.length > 500 || !isAllowedWebhookUrl(url)) {
+      issues.push({ field: 'url', message: 'Webhook URL 无效，仅支持公网 http(s) 地址' });
+    }
+    const events = Array.isArray(body?.events) ? body.events : [];
+    if (events.length === 0) {
+      issues.push({ field: 'events', message: '至少订阅一个事件' });
+    } else if (events.some((event) => !ALLOWED_WEBHOOK_EVENTS.includes(event))) {
+      issues.push({ field: 'events', message: '包含不支持的事件' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    const now = new Date().toISOString();
+    mockWebhookCounter += 1;
+    const webhook: MockWebhook = {
+      id: `wh_${mockWebhookCounter}`,
+      tenantCode: auth.tenantCode,
+      url,
+      events: [...new Set(events)],
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockWebhooks.push(webhook);
+    const secret = generateSecret('whsec_');
+    return HttpResponse.json(ok({ webhook: stripTenant(webhook), secret }));
+  }),
+
+  http.patch('*/api/v1/webhooks/:id', async ({ request, params }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const webhook = mockWebhooks.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
+    );
+    if (!webhook) return error(404, 'NOT_FOUND', 'Webhook 不存在');
+    const body = (await request.json().catch(() => null)) as
+      | { url?: string; events?: WebhookEvent[]; status?: 'ACTIVE' | 'DISABLED' }
+      | null;
+    if (!body || (body.url === undefined && body.events === undefined && body.status === undefined)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '至少提供 url、events 或 status 之一' },
+      ]);
+    }
+    const issues: MockValidationIssue[] = [];
+    if (body.url !== undefined) {
+      const url = String(body.url).trim();
+      if (!url || url.length > 500 || !isAllowedWebhookUrl(url)) {
+        issues.push({ field: 'url', message: 'Webhook URL 无效，仅支持公网 http(s) 地址' });
+      }
+    }
+    if (body.events !== undefined) {
+      const events = Array.isArray(body.events) ? body.events : [];
+      if (events.length === 0) {
+        issues.push({ field: 'events', message: '至少订阅一个事件' });
+      } else if (events.some((event) => !ALLOWED_WEBHOOK_EVENTS.includes(event))) {
+        issues.push({ field: 'events', message: '包含不支持的事件' });
+      }
+    }
+    if (body.status !== undefined && body.status !== 'ACTIVE' && body.status !== 'DISABLED') {
+      issues.push({ field: 'status', message: 'status 仅支持 ACTIVE 或 DISABLED' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (body.url !== undefined) webhook.url = String(body.url).trim();
+    if (body.events !== undefined) webhook.events = [...new Set(body.events)];
+    if (body.status !== undefined) webhook.status = body.status;
+    webhook.updatedAt = new Date().toISOString();
+    return HttpResponse.json(ok(stripTenant(webhook)));
+  }),
+
+  http.delete('*/api/v1/webhooks/:id', ({ request, params }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const index = mockWebhooks.findIndex(
+      (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
+    );
+    if (index < 0) return error(404, 'NOT_FOUND', 'Webhook 不存在');
+    mockWebhooks.splice(index, 1);
+    return HttpResponse.json(ok({ message: 'Webhook 已删除' }));
   }),
 ];

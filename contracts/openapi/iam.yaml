@@ -22,6 +22,10 @@ tags:
     description: 租户订阅、配额与用量明细
   - name: workspace
     description: SaaS 工作台概览
+  - name: api-keys
+    description: 租户 API Key 管理
+  - name: webhooks
+    description: 租户 Webhook 订阅管理
 paths:
   /api/v1/auth/login:
     post:
@@ -572,6 +576,300 @@ paths:
                 $ref: '#/components/schemas/WorkspaceSummaryResult'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/api-keys:
+    get:
+      tags: [api-keys]
+      operationId: listApiKeys
+      summary: API Key 列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前租户 API Key 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [api-keys]
+      operationId: createApiKey
+      summary: 创建 API Key
+      description: 返回的明文 secret 仅在本次创建响应中出现一次；服务端仅保存其哈希与展示前缀。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApiKeyRequest'
+      responses:
+        '200':
+          description: 已创建 API Key 与一次性明文 secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateApiKeyResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/api-keys/{id}:
+    delete:
+      tags: [api-keys]
+      operationId: revokeApiKey
+      summary: 吊销 API Key
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ak_[1-9][0-9]*$'
+            example: ak_1
+      responses:
+        '200':
+          description: 已吊销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: API Key 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/webhooks:
+    get:
+      tags: [webhooks]
+      operationId: listWebhooks
+      summary: Webhook 列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前租户 Webhook 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [webhooks]
+      operationId: createWebhook
+      summary: 新建 Webhook
+      description: 创建时生成签名 secret，明文仅在创建响应中返回一次；服务端仅保存其哈希。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+      responses:
+        '200':
+          description: 已创建 Webhook 与一次性 secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateWebhookResult'
+        '400':
+          description: 参数校验失败（URL 非公开 http/https 地址或事件为空）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/webhooks/{id}:
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhook
+      summary: 编辑 / 启停 Webhook
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^wh_[1-9][0-9]*$'
+            example: wh_1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWebhookRequest'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Webhook 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [webhooks]
+      operationId: deleteWebhook
+      summary: 删除 Webhook
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^wh_[1-9][0-9]*$'
+            example: wh_1
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Webhook 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /internal/v1/api-keys/exchange:
+    post:
+      tags: [iam-internal]
+      operationId: exchangeApiKey
+      summary: 校验 X-API-Key 并换取短期访问令牌
+      description: |
+        仅服务间内部调用（网关拒绝外部访问 `/internal/**`）。按 SHA-256 哈希查找租户 API Key，
+        校验吊销与过期状态后签发短期访问令牌，权限仅包含该 Key 的 scopes。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyExchangeRequest'
+      responses:
+        '200':
+          description: 换取成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyExchangeResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: API Key 无效、已吊销或已过期
           content:
             application/json:
               schema:
@@ -1203,5 +1501,250 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/WorkspaceSummary'
+        traceId:
+          type: string
+    ApiKeyScope:
+      type: string
+      enum:
+        - flightplan:read
+        - flightplan:create
+        - flightplan:update
+        - flightplan:delete
+        - flightplan:export
+        - fleet:read
+        - fleet:write
+        - navdata:read
+    ApiKey:
+      type: object
+      required: [id, name, prefix, scopes, status, createdAt]
+      properties:
+        id:
+          type: string
+          example: ak_1
+        name:
+          type: string
+          example: 运行控制集成
+        prefix:
+          type: string
+          example: atk_a1b2c3d4
+        scopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiKeyScope'
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, REVOKED, EXPIRED]
+        createdAt:
+          type: string
+          format: date-time
+    ApiKeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiKey'
+    ApiKeyListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ApiKeyList'
+        traceId:
+          type: string
+    CreateApiKeyRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+        scopes:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/ApiKeyScope'
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    CreateApiKeyResponse:
+      type: object
+      required: [apiKey, secret]
+      properties:
+        apiKey:
+          $ref: '#/components/schemas/ApiKey'
+        secret:
+          type: string
+          description: 一次性明文 API Key，仅本次创建响应返回
+    CreateApiKeyResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CreateApiKeyResponse'
+        traceId:
+          type: string
+    WebhookEvent:
+      type: string
+      enum:
+        - at-plan-calculated
+        - at-calc-finished
+    Webhook:
+      type: object
+      required: [id, url, events, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          example: wh_1
+        url:
+          type: string
+          format: uri
+          example: https://hooks.example.com/aerotally
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookEvent'
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    WebhookList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Webhook'
+    WebhookListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/WebhookList'
+        traceId:
+          type: string
+    CreateWebhookRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/WebhookEvent'
+    CreateWebhookResponse:
+      type: object
+      required: [webhook, secret]
+      properties:
+        webhook:
+          $ref: '#/components/schemas/Webhook'
+        secret:
+          type: string
+          description: 一次性明文签名 secret，仅本次创建响应返回
+    CreateWebhookResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CreateWebhookResponse'
+        traceId:
+          type: string
+    UpdateWebhookRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          description: 订阅事件；提供时至少包含一个事件
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/WebhookEvent'
+        status:
+          type: string
+          enum: [ACTIVE, DISABLED]
+    WebhookResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/Webhook'
+        traceId:
+          type: string
+    ApiKeyExchangeRequest:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+          minLength: 8
+          maxLength: 128
+    ApiKeyExchangeResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          format: int64
+          example: 900
+    ApiKeyExchangeResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ApiKeyExchangeResponse'
         traceId:
           type: string
