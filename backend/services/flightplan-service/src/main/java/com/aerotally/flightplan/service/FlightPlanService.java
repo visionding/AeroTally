@@ -6,12 +6,15 @@ import com.aerotally.common.core.messaging.PublishedMessage;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.error.FieldIssue;
 import com.aerotally.common.core.id.PublicId;
+import com.aerotally.common.core.trace.TraceContext;
 import com.aerotally.common.security.auth.AuthUser;
 import com.aerotally.common.security.auth.SecurityUtils;
 import com.aerotally.common.security.tenant.TenantContext;
 import com.aerotally.flightplan.client.QuotaClient;
+import com.aerotally.flightplan.domain.entity.CalcFailureEntity;
 import com.aerotally.flightplan.domain.entity.FlightPlanEntity;
 import com.aerotally.flightplan.domain.entity.FlightPlanSnapshotEntity;
+import com.aerotally.flightplan.domain.mapper.CalcFailureMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanIdempotencyMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanMapper;
 import com.aerotally.flightplan.domain.mapper.FlightPlanSnapshotMapper;
@@ -40,6 +43,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -71,6 +75,7 @@ public class FlightPlanService {
     private final FlightPlanMapper planMapper;
     private final FlightPlanSnapshotMapper snapshotMapper;
     private final FlightPlanIdempotencyMapper idempotencyMapper;
+    private final CalcFailureMapper calcFailureMapper;
     private final CalculationService calculationService;
     private final QuotaClient quotaClient;
     private final ObjectMapper objectMapper;
@@ -81,6 +86,7 @@ public class FlightPlanService {
     public FlightPlanService(FlightPlanMapper planMapper,
                              FlightPlanSnapshotMapper snapshotMapper,
                              FlightPlanIdempotencyMapper idempotencyMapper,
+                             CalcFailureMapper calcFailureMapper,
                              CalculationService calculationService,
                              QuotaClient quotaClient,
                              ObjectMapper objectMapper,
@@ -89,6 +95,7 @@ public class FlightPlanService {
         this.planMapper = planMapper;
         this.snapshotMapper = snapshotMapper;
         this.idempotencyMapper = idempotencyMapper;
+        this.calcFailureMapper = calcFailureMapper;
         this.calculationService = calculationService;
         this.quotaClient = quotaClient;
         this.objectMapper = objectMapper;
@@ -99,9 +106,13 @@ public class FlightPlanService {
     private record Actor(long tenantId, long userId) {
     }
 
+    private record TimedPrepared(CalculationService.PreparedCalculation prepared, long durationMs) {
+    }
+
     public CalculationPreview preview(FlightPlanInput input) {
         Actor actor = requireActor();
-        CalculationService.PreparedCalculation prepared = calculationService.prepare(input, actor.tenantId());
+        TimedPrepared timed = prepareMeasured(input, actor.tenantId(), null);
+        CalculationService.PreparedCalculation prepared = timed.prepared();
         CalculationPreview preview = new CalculationPreview();
         preview.setInput(prepared.input());
         preview.setResult(prepared.result());
@@ -152,12 +163,14 @@ public class FlightPlanService {
         String quotaKey = UUID.randomUUID().toString();
         quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_CREATE, requestHash);
         try {
-            CalculationService.PreparedCalculation prepared = calculationService.prepare(normalizedInput, actor.tenantId());
+            TimedPrepared timed = prepareMeasured(normalizedInput, actor.tenantId(), null);
+            CalculationService.PreparedCalculation prepared = timed.prepared();
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), 1));
             FlightPlanDetail calculated = transactionTemplate.execute(status -> {
                 FlightPlanEntity entity = insertPlan(actor, prepared.input(), inputJson, "CALCULATED", 1);
-                insertSnapshot(entity, actor, 1, TRIGGER_CREATE, inputJson, resultJson, prepared.result());
+                insertSnapshot(entity, actor, 1, TRIGGER_CREATE, inputJson, resultJson, prepared.result(),
+                        timed.durationMs());
                 FlightPlanDetail detail = toDetail(entity, findSnapshot(entity.getId(), 1));
                 if (normalizedKey != null) {
                     insertIdempotency(actor.tenantId(), TRIGGER_CREATE, normalizedKey, requestHash,
@@ -218,7 +231,8 @@ public class FlightPlanService {
         String quotaKey = UUID.randomUUID().toString();
         quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_RECALCULATE, requestHash);
         try {
-            CalculationService.PreparedCalculation prepared = calculationService.prepare(input, actor.tenantId());
+            TimedPrepared timed = prepareMeasured(input, actor.tenantId(), plan.getPlanNo());
+            CalculationService.PreparedCalculation prepared = timed.prepared();
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), nextVersion));
             FlightPlanDetail calculated = transactionTemplate.execute(status -> {
@@ -227,7 +241,8 @@ public class FlightPlanService {
                 if (promoted == 0) {
                     throw new ApiException(ErrorCode.CONFLICT, "计划状态已变化，请刷新后重试");
                 }
-                insertSnapshot(plan, actor, nextVersion, TRIGGER_RECALCULATE, inputJson, resultJson, prepared.result());
+                insertSnapshot(plan, actor, nextVersion, TRIGGER_RECALCULATE, inputJson, resultJson,
+                        prepared.result(), timed.durationMs());
                 FlightPlanEntity refreshed = planMapper.selectById(plan.getId());
                 refreshed.setInputJson(inputJson);
                 FlightPlanDetail detail = toDetail(refreshed, findSnapshot(refreshed.getId(), nextVersion));
@@ -435,8 +450,47 @@ public class FlightPlanService {
         return plan;
     }
 
+    private TimedPrepared prepareMeasured(FlightPlanInput input, long tenantId, String planNo) {
+        long started = System.nanoTime();
+        try {
+            CalculationService.PreparedCalculation prepared = calculationService.prepare(input, tenantId);
+            long elapsedMs = Math.max(0L, (System.nanoTime() - started) / 1_000_000L);
+            return new TimedPrepared(prepared, elapsedMs);
+        } catch (RuntimeException ex) {
+            recordCalcFailure(tenantId, planNo, ex);
+            throw ex;
+        }
+    }
+
+    private void recordCalcFailure(long tenantId, String planNo, RuntimeException ex) {
+        try {
+            CalcFailureEntity failure = new CalcFailureEntity();
+            failure.setTenantId(tenantId);
+            failure.setPlanNo(planNo);
+            failure.setErrorCode(errorCodeOf(ex));
+            String message = ex.getMessage() == null || ex.getMessage().isBlank()
+                    ? ex.getClass().getSimpleName() : ex.getMessage();
+            failure.setMessage(message.length() > 500 ? message.substring(0, 500) : message);
+            failure.setTraceId(TraceContext.currentTraceId());
+            failure.setOccurredAt(Instant.now());
+            calcFailureMapper.insert(failure);
+        } catch (RuntimeException recordEx) {
+            log.warn("Failed to record calculation failure: {}", recordEx.getClass().getSimpleName());
+        }
+    }
+
+    private static String errorCodeOf(RuntimeException ex) {
+        if (ex instanceof ApiException apiException) {
+            return apiException.errorCode().code();
+        }
+        if (ex instanceof RestClientException) {
+            return ErrorCode.SERVICE_UNAVAILABLE.code();
+        }
+        return ErrorCode.INTERNAL_ERROR.code();
+    }
+
     private void insertSnapshot(FlightPlanEntity plan, Actor actor, int version, String action,
-                                String inputJson, String resultJson, CalculationResultView result) {
+                                String inputJson, String resultJson, CalculationResultView result, long durationMs) {
         FlightPlanSnapshotEntity snapshot = new FlightPlanSnapshotEntity();
         snapshot.setPlanId(plan.getId());
         snapshot.setTenantId(actor.tenantId());
@@ -450,6 +504,7 @@ public class FlightPlanService {
         snapshot.setResultJson(resultJson);
         snapshot.setCalculatedAt(result.getMeta() == null || result.getMeta().getCalculatedAt() == null
                 ? Instant.now() : result.getMeta().getCalculatedAt().toInstant());
+        snapshot.setDurationMs(durationMs);
         snapshot.setCreatedAt(Instant.now());
         snapshotMapper.insert(snapshot);
     }

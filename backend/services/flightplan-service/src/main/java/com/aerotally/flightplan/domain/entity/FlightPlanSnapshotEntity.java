@@ -20,6 +20,7 @@ public class FlightPlanSnapshotEntity {
     private String inputJson;
     private String resultJson;
     private Instant calculatedAt;
+    private Long durationMs;
     private Instant createdAt;
 
     public Long getId() { return id; }
@@ -44,6 +45,8 @@ public class FlightPlanSnapshotEntity {
     public void setResultJson(String resultJson) { this.resultJson = resultJson; }
     public Instant getCalculatedAt() { return calculatedAt; }
     public void setCalculatedAt(Instant calculatedAt) { this.calculatedAt = calculatedAt; }
+    public Long getDurationMs() { return durationMs; }
+    public void setDurationMs(Long durationMs) { this.durationMs = durationMs; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }
