@@ -90,6 +90,7 @@
 | `/workspace` | 工作台 | 登录 | P0 |
 | `/plans` | 计划库 | `flightplan:read` | P0 |
 | `/plans/new` | 新建计划向导 | `flightplan:create` | P0 |
+| `/plans/batch` | 批量计算（异步任务） | `flightplan:create` | P1 |
 | `/plans/:id` | 计划详情 | `flightplan:read` | P0 |
 | `/plans/:id/edit` | 编辑草稿（复用向导） | `flightplan:update` | P1 |
 | `/plans/compare` | 计划/版本对比 | `flightplan:read` | P1 |
@@ -412,11 +413,12 @@
 5. 「导出 OFP」→ `GET /api/v1/flight-plans/{id}/ofp`（HTML 预览 / PDF 下载）。
 6. 异常：400 → 字段错误定位步骤；429 `QUOTA_EXCEEDED` / `CALC_BUSY` → 提示；503 `NAVDATA_UNAVAILABLE` → 提示稍后重试。
 
-### 5.2 异步/批量计算（P1，M5 已实现接口）
+### 5.2 异步/批量计算（P1，已实现）
 
 1. `POST /api/v1/flight-plans/batch`（items[]，1–20 项，`flightplan:create`）→ 同步校验输入，202 返回 `{jobIds[]}`；字段错误按 `items[i].<field>` 返回 400。
 2. 轮询 `GET /api/v1/calc-jobs/{jobId}`（`flightplan:read`，2s 退避；SSE 为后续项）；状态 QUEUED → RUNNING → SUCCEEDED / FAILED，SUCCEEDED 时含 `planId`，FAILED 含 `errorCode`/`errorMessage`。
-3. 完成后刷新计划库；失败项提供错误原因与重试入口（P1）。每个任务独立扣减配额并在落库后生成计划 version 1。
+3. 完成后刷新计划库；失败项提供错误原因与重试入口。每个任务独立扣减配额并在落库后生成计划 version 1。
+4. 前端 `/plans/batch`（计划库「批量计算」入口，`flightplan:create`）：粘贴或上传 JSON（≤1 MB，数组或 `{ items: [...] }`，1–20 项）并镜像契约做客户端校验（错误前缀 `items[i].<field>`）；提交后任务列表按租户保存在浏览器 localStorage，对 QUEUED/RUNNING 任务每 2s 轮询，终态刷新计划库；SUCCEEDED 提供计划详情链接，FAILED 展示 errorCode/errorMessage 并可单项重试或批量重试失败项（单次最多 20 项）。
 
 ```mermaid
 stateDiagram-v2
