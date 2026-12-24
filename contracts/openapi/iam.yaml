@@ -26,6 +26,10 @@ tags:
     description: 租户 API Key 管理
   - name: webhooks
     description: 租户 Webhook 订阅管理
+  - name: notifications
+    description: 当前用户站内通知中心
+  - name: invitations
+    description: 团队成员邮件邀请、撤销与接受邀请
 paths:
   /api/v1/auth/login:
     post:
@@ -466,6 +470,169 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/team/invitations:
+    get:
+      tags: [invitations]
+      operationId: listTeamInvitations
+      summary: 当前租户邀请列表
+      description: 返回当前租户的成员邀请，按创建时间倒序；已过期的待接受邀请按 EXPIRED 返回。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 邀请列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamInvitationListResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags: [invitations]
+      operationId: createTeamInvitation
+      summary: 创建团队成员邀请
+      description: |
+        创建 7 天有效的待接受邀请。响应一次性返回 inviteToken（仅本次响应返回，数据库仅保存 SHA-256 哈希）；
+        邀请实际发送（邮件集成）由 P2 后续接入，当前由调用方通过安全渠道转交邀请链接。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTeamInvitationRequest'
+      responses:
+        '200':
+          description: 已创建邀请及一次性邀请令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTeamInvitationResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 邮箱已被使用或已存在待接受的邀请（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/team/invitations/{id}/revoke:
+    post:
+      tags: [invitations]
+      operationId: revokeTeamInvitation
+      summary: 撤销待接受的邀请
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^inv_[1-9][0-9]*$'
+            example: inv_1
+      responses:
+        '200':
+          description: 已撤销的邀请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamInvitationResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 team:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 邀请不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 仅待接受的邀请可以撤销（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/accept-invitation:
+    post:
+      tags: [invitations]
+      operationId: acceptInvitation
+      summary: 接受邀请并设置登录密码
+      description: 公开接口，无需登录。邀请令牌单次使用；设置密码后创建用户并加入邀请所属租户。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
+      responses:
+        '200':
+          description: 邀请已接受，账号可登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptInvitationResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 邀请不存在（NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 邀请已过期、已撤销或已被使用，或邮箱已被使用（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/subscription:
     get:
       tags: [subscription]
@@ -581,6 +748,109 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: 当前用户通知列表
+      description: 返回当前租户下当前登录用户的通知，按创建时间倒序，并附带未读总数。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: unreadOnly
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 通知列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationListResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/notifications/read-all:
+    post:
+      tags: [notifications]
+      operationId: readAllNotifications
+      summary: 全部标记为已读
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 已全部标记
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadAllNotificationsResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/notifications/{id}/read:
+    patch:
+      tags: [notifications]
+      operationId: readNotification
+      summary: 标记单条通知为已读
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ntf_[1-9][0-9]*$'
+            example: ntf_1
+      responses:
+        '200':
+          description: 已标记
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 通知不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/api-keys:
     get:
       tags: [api-keys]
@@ -715,7 +985,10 @@ paths:
       tags: [webhooks]
       operationId: createWebhook
       summary: 新建 Webhook
-      description: 创建时生成签名 secret，明文仅在创建响应中返回一次；服务端仅保存其哈希。
+      description: |
+        创建时生成签名 secret，明文仅在创建响应中返回一次；服务端仅保存 SHA-256 哈希。
+        每次投递附带 `X-AeroTally-Event`、`X-AeroTally-Delivery`、`X-AeroTally-Timestamp` 与
+        `X-AeroTally-Signature`；签名算法为 `v1=Hex(HMAC-SHA256(SHA-256(secret) 原始字节, timestamp + "." + deliveryId + "." + rawBody))`。
       security:
         - bearerAuth: []
       requestBody:
@@ -822,6 +1095,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResult'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 developer:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Webhook 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/webhooks/{id}/test:
+    post:
+      tags: [webhooks]
+      operationId: testWebhook
+      summary: 发送测试事件
+      description: |
+        向指定 Webhook 立即投递一条 `webhook.test` 事件用于联调验证，不要求已订阅该事件。
+        请求仍携带 `X-AeroTally-Signature`、`X-AeroTally-Timestamp`、`X-AeroTally-Event` 与 `X-AeroTally-Delivery` 请求头。
+        返回远端 HTTP 状态与投递结果；远端失败不会返回 5xx，而是 `delivered=false`。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^wh_[1-9][0-9]*$'
+            example: wh_1
+      responses:
+        '200':
+          description: 测试发送结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookTestResult'
         '401':
           description: 未认证
           content:
@@ -1341,6 +1658,143 @@ components:
         status:
           type: string
           enum: [ACTIVE, DISABLED]
+    TeamInvitation:
+      type: object
+      required: [id, email, displayName, roleCode, roleName, status, expiresAt, createdAt]
+      properties:
+        id:
+          type: string
+          example: inv_1
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        roleCode:
+          type: string
+          enum: [TENANT_ADMIN, DISPATCHER, VIEWER]
+        roleName:
+          type: string
+          example: 签派员
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REVOKED, EXPIRED]
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        acceptedAt:
+          type: string
+          format: date-time
+          nullable: true
+    TeamInvitationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamInvitation'
+    TeamInvitationListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TeamInvitationList'
+        traceId:
+          type: string
+    TeamInvitationResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/TeamInvitation'
+        traceId:
+          type: string
+    CreateTeamInvitationRequest:
+      type: object
+      required: [email, displayName, roleCode]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        roleCode:
+          type: string
+          enum: [TENANT_ADMIN, DISPATCHER, VIEWER]
+    CreateTeamInvitationResponse:
+      type: object
+      required: [invitation, inviteToken]
+      properties:
+        invitation:
+          $ref: '#/components/schemas/TeamInvitation'
+        inviteToken:
+          type: string
+          description: 一次性邀请令牌，仅本次创建响应返回；请通过安全渠道转交受邀人。
+    CreateTeamInvitationResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CreateTeamInvitationResponse'
+        traceId:
+          type: string
+    AcceptInvitationRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 16
+          maxLength: 200
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: 至少 8 位，需同时包含字母与数字
+    AcceptInvitationResponse:
+      type: object
+      required: [email, tenantCode, message]
+      properties:
+        email:
+          type: string
+          format: email
+        tenantCode:
+          type: string
+          example: demo
+        message:
+          type: string
+          example: 邀请已接受，请使用新密码登录
+    AcceptInvitationResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AcceptInvitationResponse'
+        traceId:
+          type: string
     Subscription:
       type: object
       required: [planCode, planName, status, startsAt, calcQuotaMonthly, calcUsed, remaining, features]
@@ -1713,6 +2167,129 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/Webhook'
+        traceId:
+          type: string
+    WebhookTestResponse:
+      type: object
+      required: [delivered, event, deliveryId]
+      properties:
+        delivered:
+          type: boolean
+        event:
+          type: string
+          example: webhook.test
+        deliveryId:
+          type: string
+          example: 6f0c2d1e-4e7a-4a1a-9f0e-2a5d6c7b8e90
+        httpStatus:
+          type: integer
+          nullable: true
+          example: 200
+        message:
+          type: string
+          example: 测试事件已送达
+    WebhookTestResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/WebhookTestResponse'
+        traceId:
+          type: string
+    Notification:
+      type: object
+      required: [id, type, title, body, read, createdAt]
+      properties:
+        id:
+          type: string
+          example: ntf_1
+        type:
+          type: string
+          enum: [PLAN_CALCULATED]
+        title:
+          type: string
+          example: 飞行计划计算完成
+        body:
+          type: string
+          example: 计划 FP-20261224-001（ZSPD → ZBAA）第 1 版计算完成
+        resourceType:
+          type: string
+          nullable: true
+          example: flight_plan
+        resourceId:
+          type: string
+          nullable: true
+          example: fp_1
+        read:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    NotificationList:
+      type: object
+      required: [items, page, size, total, unreadCount]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 1
+        unreadCount:
+          type: integer
+          example: 1
+    NotificationListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/NotificationList'
+        traceId:
+          type: string
+    NotificationResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/Notification'
+        traceId:
+          type: string
+    ReadAllNotificationsResponse:
+      type: object
+      required: [updated]
+      properties:
+        updated:
+          type: integer
+          example: 3
+    ReadAllNotificationsResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ReadAllNotificationsResponse'
         traceId:
           type: string
     ApiKeyExchangeRequest:
