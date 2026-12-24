@@ -13,6 +13,8 @@ tags:
     description: 飞行计划计算、保存、查询、版本与 OFP
   - name: fleet
     description: 租户机队机号管理
+  - name: calc-jobs
+    description: 异步计算任务状态查询
   - name: flightplan-internal
     description: 服务间内部接口（网关拒绝外网访问）
 paths:
@@ -204,6 +206,93 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/flight-plans/batch:
+    post:
+      tags: [flight-plans]
+      operationId: createFlightPlanBatch
+      summary: 提交异步批量计算（P1）
+      description: |
+        同步校验每项输入（1–20 项），在同一事务内创建 QUEUED 计算任务并通过 outbox 投递 `at-calc-requested`，
+        返回 202 与 jobIds；后台 worker 按任务顺序异步执行保存与计算，配额在落库前扣减，结果通过任务查询接口获取。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchCreateFlightPlanRequest'
+      responses:
+        '202':
+          description: 已接受批量任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchCalcJobResult'
+        '400':
+          description: 输入校验失败（VALIDATION_ERROR）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:create 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/calc-jobs/{jobId}:
+    get:
+      tags: [calc-jobs]
+      operationId: getCalcJob
+      summary: 查询异步计算任务状态
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^cj_[1-9][0-9]*$'
+            example: cj_1
+      responses:
+        '200':
+          description: 计算任务状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalcJobResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 flightplan:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 计算任务不存在或跨租户访问
           content:
             application/json:
               schema:
@@ -1675,6 +1764,81 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/CalculationPreview'
+        traceId:
+          type: string
+    BatchCreateFlightPlanRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/FlightPlanInput'
+    CalcJob:
+      type: object
+      required: [id, status, createdAt]
+      properties:
+        id:
+          type: string
+          example: cj_1
+        status:
+          type: string
+          enum: [QUEUED, RUNNING, SUCCEEDED, FAILED]
+        planId:
+          type: string
+          nullable: true
+          example: fp_1
+        errorCode:
+          type: string
+          nullable: true
+          example: QUOTA_EXCEEDED
+        errorMessage:
+          type: string
+          nullable: true
+          maxLength: 500
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    CalcJobResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/CalcJob'
+        traceId:
+          type: string
+    BatchCalcJob:
+      type: object
+      required: [jobIds]
+      properties:
+        jobIds:
+          type: array
+          items:
+            type: string
+    BatchCalcJobResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/BatchCalcJob'
         traceId:
           type: string
     FlightPlanDetailResult:
