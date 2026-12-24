@@ -24,6 +24,49 @@ interface RoutePointCoord {
 
 const EMPTY_COLLECTION = { type: 'FeatureCollection' as const, features: [] };
 
+// Tiles are disabled by default so route coordinates are never sent to a third
+// party. Deployments that want an imagery/street basemap must point this at
+// their own (or an explicitly approved) tile service.
+const MAP_TILE_URL = (import.meta.env.VITE_MAP_TILE_URL ?? '').trim();
+const MAP_TILE_ATTRIBUTION =
+  (import.meta.env.VITE_MAP_TILE_ATTRIBUTION ?? '').trim() ||
+  '© OpenStreetMap contributors';
+
+const GRATICULE_COLLECTION = (() => {
+  const features: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
+    geometry: { type: 'LineString'; coordinates: Array<[number, number]> };
+  }> = [];
+  for (let lon = -180; lon <= 180; lon += 5) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [lon, -85],
+          [lon, 85],
+        ],
+      },
+    });
+  }
+  for (let lat = -80; lat <= 80; lat += 5) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [-180, lat],
+          [180, lat],
+        ],
+      },
+    });
+  }
+  return { type: 'FeatureCollection' as const, features };
+})();
+
 const ROLE_COLORS: Record<'origin' | 'destination' | 'alternate' | 'waypoint', string> = {
   origin: '#0ea5e9',
   destination: '#0f172a',
@@ -266,39 +309,62 @@ export function RouteMapCard({
 
   useEffect(() => {
     if (!result || !containerRef.current) return;
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '© OpenStreetMap contributors',
+    const style: maplibregl.StyleSpecification = {
+      version: 8,
+      sources: {
+        graticule: {
+          type: 'geojson',
+          data: GRATICULE_COLLECTION as never,
+        },
+        ...(MAP_TILE_URL
+          ? {
+              tiles: {
+                type: 'raster' as const,
+                tiles: [MAP_TILE_URL],
+                tileSize: 256,
+                attribution: MAP_TILE_ATTRIBUTION,
+              },
+            }
+          : {}),
+      },
+      layers: [
+        {
+          id: 'background',
+          type: 'background',
+          paint: { 'background-color': '#e8eef5' },
+        },
+        {
+          id: 'graticule-line',
+          type: 'line',
+          source: 'graticule',
+          paint: {
+            'line-color': '#94a3b8',
+            'line-width': 0.6,
+            'line-opacity': 0.35,
           },
         },
-        layers: [
-          {
-            id: 'background',
-            type: 'background',
-            paint: { 'background-color': '#e8eef5' },
-          },
-          {
-            id: 'osm',
-            type: 'raster',
-            source: 'osm',
-            paint: {
-              'raster-opacity': 0.82,
-              'raster-saturation': -0.25,
-              'raster-contrast': 0.04,
-            },
-          },
-        ],
-      },
+        ...(MAP_TILE_URL
+          ? [
+              {
+                id: 'tiles',
+                type: 'raster' as const,
+                source: 'tiles',
+                paint: {
+                  'raster-opacity': 0.82,
+                  'raster-saturation': -0.25,
+                  'raster-contrast': 0.04,
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style,
       center: [113, 31],
       zoom: 4,
-      attributionControl: { compact: true },
+      attributionControl: MAP_TILE_URL ? { compact: true } : false,
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -539,6 +605,9 @@ export function RouteMapCard({
             <span className="inline-block h-[3px] w-5 rounded-full bg-warning" aria-hidden />
             当前航段
           </span>
+          {!MAP_TILE_URL ? (
+            <span className="text-muted-foreground/80">示意底图（无外部瓦片请求）</span>
+          ) : null}
         </div>
       </div>
     </Card>
