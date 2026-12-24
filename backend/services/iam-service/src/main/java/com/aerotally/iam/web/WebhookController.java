@@ -12,6 +12,7 @@ import com.aerotally.iam.generated.model.MessageResult;
 import com.aerotally.iam.generated.model.UpdateWebhookRequest;
 import com.aerotally.iam.generated.model.WebhookListResult;
 import com.aerotally.iam.generated.model.WebhookResult;
+import com.aerotally.iam.generated.model.WebhookTestResult;
 import com.aerotally.iam.service.WebhookService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -66,6 +67,17 @@ public class WebhookController implements WebhooksApi {
         body.setCode("OK");
         body.setMessage("success");
         body.setData(webhookService.delete(currentUser(), id));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('developer:manage')")
+    public ResponseEntity<WebhookTestResult> testWebhook(String id) {
+        WebhookTestResult body = new WebhookTestResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(webhookService.test(currentUser(), id));
         body.setTraceId(TraceContext.currentTraceId());
         return ResponseEntity.ok(body);
     }

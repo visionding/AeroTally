@@ -14,6 +14,7 @@ import com.aerotally.iam.generated.model.UpdateWebhookRequest;
 import com.aerotally.iam.generated.model.Webhook;
 import com.aerotally.iam.generated.model.WebhookEvent;
 import com.aerotally.iam.generated.model.WebhookList;
+import com.aerotally.iam.generated.model.WebhookTestResponse;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -44,10 +45,14 @@ public class WebhookService {
 
     private final WebhookMapper webhookMapper;
     private final ObjectMapper objectMapper;
+    private final WebhookDeliveryService webhookDeliveryService;
 
-    public WebhookService(WebhookMapper webhookMapper, ObjectMapper objectMapper) {
+    public WebhookService(WebhookMapper webhookMapper,
+                          ObjectMapper objectMapper,
+                          WebhookDeliveryService webhookDeliveryService) {
         this.webhookMapper = webhookMapper;
         this.objectMapper = objectMapper;
+        this.webhookDeliveryService = webhookDeliveryService;
     }
 
     public WebhookList list(AuthUser actor) {
@@ -117,6 +122,22 @@ public class WebhookService {
         WebhookEntity entity = find(tenantId, id);
         webhookMapper.deleteById(entity.getId());
         return new MessageResponse().message("Webhook 已删除");
+    }
+
+    public WebhookTestResponse test(AuthUser actor, String rawId) {
+        long tenantId = requireTenant(actor);
+        long id = decodeId(rawId);
+        WebhookEntity entity = find(tenantId, id);
+        WebhookDeliveryService.TestDeliveryResult result = webhookDeliveryService.deliverTest(entity);
+        WebhookTestResponse response = new WebhookTestResponse()
+                .delivered(result.delivered())
+                .event(result.event())
+                .deliveryId(result.deliveryId())
+                .message(result.message());
+        if (result.httpStatus() != null) {
+            response.setHttpStatus(result.httpStatus());
+        }
+        return response;
     }
 
     private WebhookEntity find(long tenantId, long id) {

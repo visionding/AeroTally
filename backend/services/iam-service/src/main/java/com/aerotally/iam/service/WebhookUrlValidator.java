@@ -13,7 +13,7 @@ import java.util.Locale;
 
 /**
  * Validates webhook destinations to reduce SSRF exposure: only public http(s) hosts are allowed,
- * credentials and internal/loopback/link-local addresses are rejected.
+ * credentials and internal/loopback/link-local/reserved addresses are rejected.
  */
 public final class WebhookUrlValidator {
 
@@ -21,6 +21,14 @@ public final class WebhookUrlValidator {
     }
 
     public static String validate(String rawUrl, String field) {
+        return resolve(rawUrl, field).normalizedUrl();
+    }
+
+    /**
+     * Resolves and validates a webhook URL, returning the exact public addresses that were checked.
+     * Transports must connect only to these pinned addresses so a DNS rebind cannot swap in an internal IP.
+     */
+    public static ResolvedTarget resolve(String rawUrl, String field) {
         String url = rawUrl == null ? "" : rawUrl.trim();
         if (url.isEmpty() || url.length() > 500) {
             throw invalid(field, "Webhook URL 必填且不超过 500 个字符");
@@ -57,10 +65,17 @@ public final class WebhookUrlValidator {
                     throw invalid(field, "Webhook URL 不允许指向内网或本机地址");
                 }
             }
+            int port = uri.getPort() > 0 ? uri.getPort() : ("https".equals(scheme) ? 443 : 80);
+            return new ResolvedTarget(uri.toString(), normalizedHost, port, List.of(addresses));
         } catch (UnknownHostException ex) {
             throw invalid(field, "Webhook 主机无法解析");
         }
-        return uri.toString();
+    }
+
+    public record ResolvedTarget(String normalizedUrl, String host, int port, List<InetAddress> addresses) {
+        public ResolvedTarget {
+            addresses = List.copyOf(addresses);
+        }
     }
 
     public static boolean isAllowedForDelivery(String url) {
@@ -79,14 +94,70 @@ public final class WebhookUrlValidator {
         }
         byte[] bytes = address.getAddress();
         if (bytes.length == 4) {
-            int first = bytes[0] & 0xff;
-            int second = bytes[1] & 0xff;
-            // 100.64.0.0/10 carrier-grade NAT, 0.0.0.0/8
-            return first == 0 || (first == 100 && second >= 64 && second <= 127);
+            return isBlockedIpv4(bytes);
         }
-        // IPv6 unique local (fc00::/7) and IPv4-mapped private addresses handled by InetAddress checks above.
+        return isBlockedIpv6(bytes);
+    }
+
+    private static boolean isBlockedIpv4(byte[] bytes) {
         int first = bytes[0] & 0xff;
-        return (first & 0xfe) == 0xfc;
+        int second = bytes[1] & 0xff;
+        int third = bytes[2] & 0xff;
+        return first == 0                                  // 0.0.0.0/8
+                || first == 10                             // 10.0.0.0/8
+                || first == 127                            // 127.0.0.0/8
+                || (first == 100 && second >= 64 && second <= 127)   // 100.64.0.0/10 CGNAT
+                || (first == 169 && second == 254)         // 169.254.0.0/16 link-local
+                || (first == 172 && second >= 16 && second <= 31)    // 172.16.0.0/12
+                || (first == 192 && second == 0 && third == 0)       // 192.0.0.0/24
+                || (first == 192 && second == 0 && third == 2)       // 192.0.2.0/24 TEST-NET-1
+                || (first == 192 && second == 168)         // 192.168.0.0/16
+                || (first == 198 && (second == 18 || second == 19))  // 198.18.0.0/15 benchmarking
+                || (first == 198 && second == 51 && third == 100)    // 198.51.100.0/24 TEST-NET-2
+                || (first == 203 && second == 0 && third == 113)     // 203.0.113.0/24 TEST-NET-3
+                || first >= 224;                           // multicast + reserved 224.0.0.0/4, 240.0.0.0/4
+    }
+
+    private static boolean isBlockedIpv6(byte[] bytes) {
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        if ((first & 0xfe) == 0xfc) {                  // fc00::/7 unique local
+            return true;
+        }
+        if (first == 0x00 && second == 0x00) {         // ::/96 (unspecified, loopback, IPv4-compatible)
+            return true;
+        }
+        if (first == 0x00 && second == 0x64 && (bytes[2] & 0xff) == 0xff && (bytes[3] & 0xff) == 0x9b) {
+            return true;                               // 64:ff9b::/96 NAT64
+        }
+        if (first == 0x01 && second == 0x00 && bytes[2] == 0 && bytes[3] == 0) {
+            return true;                               // 100::/64 discard-only
+        }
+        if (first == 0x20 && second == 0x01) {
+            int third = bytes[2] & 0xff;
+            int fourth = bytes[3] & 0xff;
+            if ((third == 0x0d && fourth == 0xb8)       // 2001:db8::/32 documentation
+                    || (third & 0xfe) == 0x00           // 2001::/32 Teredo
+                    || (third == 0x00)) {               // 2001:0::/32
+                return true;
+            }
+            if (third == 0x00 && (fourth & 0xf0) == 0x00) {
+                return true;
+            }
+            if ((third == 0x00 && (fourth == 0x10 || fourth == 0x20))) {
+                return true;                           // 2001:10::/28, 2001:20::/28
+            }
+        }
+        if (first == 0x20 && second == 0x02) {
+            return true;                               // 2002::/16 6to4
+        }
+        if (first == 0x3f && second == 0xff && (bytes[2] & 0xff) == 0xf0) {
+            return true;                               // 3fff::/20 documentation
+        }
+        if (first == 0xff) {                           // multicast
+            return true;
+        }
+        return false;
     }
 
     private static ApiException invalid(String field, String message) {
