@@ -9,9 +9,11 @@ import {
   Fuel,
   Loader2,
   MapPin,
+  Navigation,
   Plane,
   RefreshCw,
   RotateCcw,
+  Route as RouteIcon,
   Search,
   ShieldAlert,
   X,
@@ -23,6 +25,7 @@ import {
   type navdataModels,
 } from '@aerotally/api-client';
 import { AircraftTypesPanel, FuelPoliciesPanel } from '@/components/navdata/ReferenceTables';
+import { AirwaysPanel, WaypointsPanel } from '@/components/navdata/RouteDataPanels';
 import { Pill } from '@/components/StatusBadge';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -32,7 +35,7 @@ import { resolveApiError } from '@/lib/api-error';
 import { formatDateUtc, formatNumber, formatUtc } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-type NavdataTab = 'airports' | 'aircraft' | 'fuel';
+type NavdataTab = 'airports' | 'airways' | 'waypoints' | 'aircraft' | 'fuel';
 const AIRPORT_PAGE_SIZE = 20;
 
 export function NavdataPage(): JSX.Element {
@@ -95,6 +98,8 @@ export function NavdataPage(): JSX.Element {
   const airportDetail: navdataModels.AirportDetail | null = airportDetailQuery.data ?? null;
   const tabs: Array<{ id: NavdataTab; label: string; icon: typeof Database }> = [
     { id: 'airports', label: '机场', icon: Building2 },
+    { id: 'airways', label: '航路', icon: RouteIcon },
+    { id: 'waypoints', label: '航路点', icon: Navigation },
     { id: 'aircraft', label: '机型性能', icon: Plane },
     { id: 'fuel', label: '燃油政策', icon: Fuel },
   ];
@@ -484,6 +489,10 @@ export function NavdataPage(): JSX.Element {
           </div>
         ) : null}
 
+        {tab === 'airways' ? <AirwaysPanel /> : null}
+
+        {tab === 'waypoints' ? <WaypointsPanel /> : null}
+
         {tab === 'aircraft' ? <AircraftTypesPanel /> : null}
 
         {tab === 'fuel' ? <FuelPoliciesPanel /> : null}
@@ -497,7 +506,7 @@ export function NavdataPage(): JSX.Element {
           </CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-1 text-xs leading-relaxed text-muted-foreground">
-          当前页面展示 AIRAC 周期、机场与跑道、机型性能模板和燃油政策模板。航路与航路点浏览接口尚未在契约中提供，待后续迭代接入。
+          当前页面展示 AIRAC 周期、机场与跑道、航路及航段、航路点、机型性能模板和燃油政策模板，全部为只读浏览。
         </CardContent>
       </Card>
     </div>
