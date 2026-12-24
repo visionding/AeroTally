@@ -2,6 +2,7 @@ package com.aerotally.flightplan.calc;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -33,6 +34,11 @@ public class FlightPlanCalculator {
     private static final BigDecimal MAX_EXTRA_FUEL_KG = new BigDecimal("100000");
     private static final BigDecimal DISTANCE_WEIGHT = new BigDecimal("0.7");
     private static final BigDecimal WEATHER_WEIGHT = new BigDecimal("0.3");
+    private static final BigDecimal ETOPS_DIVERSION_SPEED_FACTOR = new BigDecimal("0.85");
+    private static final BigDecimal ETOPS_SAMPLE_STEP_NM = new BigDecimal("50");
+    private static final int MIN_ETOPS_MINUTES = 60;
+    private static final int MAX_ETOPS_MINUTES = 370;
+    private static final int ETOPS_ALTERNATE_LIMIT = 5;
 
     private static final Pattern AIRWAY_TOKEN = Pattern.compile("^[A-Z]{1,2}[0-9]{1,3}$");
     private static final Pattern POINT_TOKEN = Pattern.compile("^[A-Z0-9]{2,5}$");
@@ -59,6 +65,7 @@ public class FlightPlanCalculator {
 
         List<PlannedEdge> edges = planEdges(input, context, coordinates, warnings);
         List<LegResult> legs = new ArrayList<>(edges.size());
+        List<BigDecimal> legMinutesRaw = new ArrayList<>(edges.size());
         BigDecimal totalDistanceRaw = BigDecimal.ZERO;
         BigDecimal tripFuelRaw = BigDecimal.ZERO;
         BigDecimal flightMinutesRaw = BigDecimal.ZERO;
@@ -85,10 +92,13 @@ public class FlightPlanCalculator {
                     scale(performance.timeMinRaw(), TIME_SCALE),
                     roundKg(performance.fuelRawKg()),
                     input.cruiseAltitudeFt()));
+            legMinutesRaw.add(performance.timeMinRaw());
             totalDistanceRaw = totalDistanceRaw.add(edge.distanceNm());
             tripFuelRaw = tripFuelRaw.add(performance.fuelRawKg());
             flightMinutesRaw = flightMinutesRaw.add(performance.timeMinRaw());
         }
+        List<TrajectoryPoint> trajectory = buildTrajectory(input, context, legs, legMinutesRaw, coordinates);
+        EtopsResult etops = evaluateEtops(input, context, coordinates, legs, legMinutesRaw, tasUsed, warnings);
 
         BigDecimal alternateRadius = input.alternateRadiusNm() == null
                 ? DEFAULT_ALTERNATE_RADIUS_NM : input.alternateRadiusNm();
@@ -119,7 +129,8 @@ public class FlightPlanCalculator {
                 fuel.tripKg(),
                 fuel.landingFuelKg());
 
-        return new CalculationResult(summary, fuel, weight, legs, alternateSelection.topThree(), warnings);
+        return new CalculationResult(summary, fuel, weight, legs, trajectory, etops,
+                alternateSelection.topThree(), warnings);
     }
 
     private void validate(CalculationInput input, CalculationContext context) {
@@ -154,6 +165,13 @@ public class FlightPlanCalculator {
                 && (input.alternateRadiusNm().compareTo(new BigDecimal("50")) < 0
                 || input.alternateRadiusNm().compareTo(FIVE_HUNDRED) > 0)) {
             throw new CalculationValidationException("alternateRadiusNm", "备降半径必须在 50..500 NM 之间");
+        }
+        if (input.etdUtc() == null) {
+            throw new CalculationValidationException("etdUtc", "预计起飞时间不能为空");
+        }
+        if (input.etopsMinutes() != 0
+                && (input.etopsMinutes() < MIN_ETOPS_MINUTES || input.etopsMinutes() > MAX_ETOPS_MINUTES)) {
+            throw new CalculationValidationException("etopsMinutes", "ETOPS 改航时间须为 0（关闭）或 60–370 分钟");
         }
         if (input.routeMode() == null) {
             throw new CalculationValidationException("routeMode", "航路模式不能为空");
@@ -468,6 +486,208 @@ public class FlightPlanCalculator {
                 requiredRunwayM);
     }
 
+    private List<TrajectoryPoint> buildTrajectory(CalculationInput input,
+                                                  CalculationContext context,
+                                                  List<LegResult> legs,
+                                                  List<BigDecimal> legMinutesRaw,
+                                                  Map<String, Coordinates> coordinates) {
+        Instant etd = input.etdUtc();
+        Coordinates origin = context.origin().coordinates();
+        List<TrajectoryPoint> trajectory = new ArrayList<>(legs.size() + 1);
+        trajectory.add(new TrajectoryPoint(
+                1,
+                context.origin().icao(),
+                origin.lat(),
+                origin.lon(),
+                etd,
+                scale(BigDecimal.ZERO, TIME_SCALE),
+                0,
+                TrajectoryPoint.Phase.ORIGIN));
+        BigDecimal cumulativeRaw = BigDecimal.ZERO;
+        int pointSeq = 2;
+        for (int i = 0; i < legs.size(); i++) {
+            LegResult leg = legs.get(i);
+            cumulativeRaw = cumulativeRaw.add(legMinutesRaw.get(i));
+            Coordinates point = coordinates.get(leg.to());
+            boolean last = i == legs.size() - 1;
+            trajectory.add(new TrajectoryPoint(
+                    pointSeq++,
+                    leg.to(),
+                    point.lat(),
+                    point.lon(),
+                    etd.plusSeconds(minutesToSeconds(cumulativeRaw)),
+                    scale(cumulativeRaw, TIME_SCALE),
+                    last ? 0 : input.cruiseAltitudeFt(),
+                    last ? TrajectoryPoint.Phase.DESTINATION : TrajectoryPoint.Phase.ENROUTE));
+        }
+        return trajectory;
+    }
+
+    private EtopsResult evaluateEtops(CalculationInput input,
+                                      CalculationContext context,
+                                      Map<String, Coordinates> coordinates,
+                                      List<LegResult> legs,
+                                      List<BigDecimal> legMinutesRaw,
+                                      BigDecimal tasUsed,
+                                      List<Warning> warnings) {
+        BigDecimal diversionSpeed = scale(tasUsed.multiply(ETOPS_DIVERSION_SPEED_FACTOR), SPEED_SCALE);
+        int rule = input.etopsMinutes();
+        if (rule == 0) {
+            return new EtopsResult(false, 0, diversionSpeed, scale(BigDecimal.ZERO, DISTANCE_SCALE),
+                    null, null, true, 0, null, List.of());
+        }
+        BigDecimal radiusRaw = diversionSpeed.multiply(BigDecimal.valueOf(rule))
+                .divide(SIXTY, INTERMEDIATE_SCALE, RoundingMode.HALF_UP);
+
+        Map<String, Airport> allAirports = new HashMap<>(context.airports());
+        allAirports.put(context.origin().icao(), context.origin());
+        allAirports.put(context.destination().icao(), context.destination());
+        int requiredRunwayM = context.aircraftType().runwayLenM();
+        List<Airport> suitable = allAirports.values().stream()
+                .filter(airport -> longestRunway(airport).lengthM() >= requiredRunwayM)
+                .sorted(Comparator.comparing(Airport::icao))
+                .toList();
+        if (suitable.isEmpty()) {
+            addWarningOnce(warnings, new Warning(
+                    Warning.ETOPS_LIMIT_EXCEEDED,
+                    "ETOPS 评估失败：无满足跑道要求的备降机场",
+                    WarningSeverity.ERROR));
+            return new EtopsResult(true, rule, diversionSpeed, scale(radiusRaw, DISTANCE_SCALE),
+                    null, null, false, 0, null, List.of());
+        }
+
+        Map<String, BigDecimal> minDistanceByAirport = new HashMap<>();
+        BigDecimal maxNearestDistance = null;
+        EtopsSample critical = null;
+        BigDecimal elapsedBeforeLeg = BigDecimal.ZERO;
+        for (int i = 0; i < legs.size(); i++) {
+            LegResult leg = legs.get(i);
+            BigDecimal legTime = legMinutesRaw.get(i);
+            Coordinates from = coordinates.get(leg.from());
+            Coordinates to = coordinates.get(leg.to());
+            BigDecimal geometryDistance = greatCircle(from, to);
+            int steps = geometryDistance.compareTo(ETOPS_SAMPLE_STEP_NM) <= 0
+                    ? 1
+                    : geometryDistance.divide(ETOPS_SAMPLE_STEP_NM, 0, RoundingMode.CEILING).intValue();
+            int start = i == 0 ? 0 : 1;
+            for (int s = start; s <= steps; s++) {
+                BigDecimal fraction = BigDecimal.valueOf(s)
+                        .divide(BigDecimal.valueOf(steps), INTERMEDIATE_SCALE, RoundingMode.HALF_UP);
+                Coordinates sample = interpolate(from, to, fraction);
+                BigDecimal sampleElapsed = elapsedBeforeLeg.add(legTime.multiply(fraction))
+                        .setScale(INTERMEDIATE_SCALE, RoundingMode.HALF_UP);
+                Airport nearest = null;
+                BigDecimal nearestDistance = null;
+                for (Airport airport : suitable) {
+                    BigDecimal distance = greatCircle(sample, airport.coordinates());
+                    if (nearestDistance == null || distance.compareTo(nearestDistance) < 0
+                            || (distance.compareTo(nearestDistance) == 0
+                            && airport.icao().compareTo(nearest.icao()) < 0)) {
+                        nearest = airport;
+                        nearestDistance = distance;
+                    }
+                    BigDecimal previous = minDistanceByAirport.get(airport.icao());
+                    if (previous == null || distance.compareTo(previous) < 0) {
+                        minDistanceByAirport.put(airport.icao(), distance);
+                    }
+                }
+                if (maxNearestDistance == null || nearestDistance.compareTo(maxNearestDistance) > 0) {
+                    maxNearestDistance = nearestDistance;
+                    critical = new EtopsSample(sample, sampleElapsed, nearest, nearestDistance);
+                }
+            }
+            elapsedBeforeLeg = elapsedBeforeLeg.add(legTime);
+        }
+
+        BigDecimal maxTime = diversionTimeMin(maxNearestDistance, diversionSpeed);
+        boolean withinLimit = maxNearestDistance.compareTo(radiusRaw) <= 0;
+        if (!withinLimit) {
+            addWarningOnce(warnings, new Warning(
+                    Warning.ETOPS_LIMIT_EXCEEDED,
+                    "ETOPS 改航时间超限：最大改航时间 " + maxTime.toPlainString()
+                            + " 分钟，超过限制 " + rule + " 分钟",
+                    WarningSeverity.ERROR));
+        }
+
+        EtopsResult.CriticalPoint criticalPoint = new EtopsResult.CriticalPoint(
+                critical.coordinates().lat().setScale(INTERMEDIATE_SCALE, RoundingMode.HALF_UP),
+                critical.coordinates().lon().setScale(INTERMEDIATE_SCALE, RoundingMode.HALF_UP),
+                scale(critical.elapsedMin(), TIME_SCALE),
+                critical.nearest().icao(),
+                scale(critical.distanceNm(), DISTANCE_SCALE),
+                scale(diversionTimeMin(critical.distanceNm(), diversionSpeed), TIME_SCALE));
+
+        List<EtopsResult.Alternate> alternates = suitable.stream()
+                .sorted(Comparator
+                        .comparing((Airport airport) -> minDistanceByAirport.get(airport.icao()))
+                        .thenComparing(Airport::icao))
+                .limit(ETOPS_ALTERNATE_LIMIT)
+                .map(airport -> new EtopsResult.Alternate(
+                        airport.icao(),
+                        airport.name(),
+                        scale(minDistanceByAirport.get(airport.icao()), DISTANCE_SCALE),
+                        longestRunway(airport).lengthM(),
+                        Boolean.TRUE.equals(context.weatherOk().get(airport.icao()))))
+                .toList();
+
+        return new EtopsResult(
+                true,
+                rule,
+                diversionSpeed,
+                scale(radiusRaw, DISTANCE_SCALE),
+                scale(maxNearestDistance, DISTANCE_SCALE),
+                scale(maxTime, TIME_SCALE),
+                withinLimit,
+                suitable.size(),
+                criticalPoint,
+                alternates);
+    }
+
+    private Coordinates interpolate(Coordinates from, Coordinates to, BigDecimal fraction) {
+        if (fraction.signum() <= 0) {
+            return from;
+        }
+        if (fraction.compareTo(BigDecimal.ONE) >= 0) {
+            return to;
+        }
+        double lat1 = Math.toRadians(from.lat().doubleValue());
+        double lon1 = Math.toRadians(from.lon().doubleValue());
+        double lat2 = Math.toRadians(to.lat().doubleValue());
+        double lon2 = Math.toRadians(to.lon().doubleValue());
+        double dLat = lat2 - lat1;
+        double dLon = lon2 - lon1;
+        double a = Math.pow(Math.sin(dLat / 2), 2)
+                + Math.cos(lat1) * Math.cos(lat2) * Math.pow(Math.sin(dLon / 2), 2);
+        double delta = 2 * Math.asin(Math.sqrt(Math.min(1.0d, a)));
+        if (delta < 1e-12d) {
+            return from;
+        }
+        double f = fraction.doubleValue();
+        double sinDelta = Math.sin(delta);
+        double weightFrom = Math.sin((1 - f) * delta) / sinDelta;
+        double weightTo = Math.sin(f * delta) / sinDelta;
+        double x = weightFrom * Math.cos(lat1) * Math.cos(lon1)
+                + weightTo * Math.cos(lat2) * Math.cos(lon2);
+        double y = weightFrom * Math.cos(lat1) * Math.sin(lon1)
+                + weightTo * Math.cos(lat2) * Math.sin(lon2);
+        double z = weightFrom * Math.sin(lat1) + weightTo * Math.sin(lat2);
+        double lat = Math.atan2(z, Math.sqrt(x * x + y * y));
+        double lon = Math.atan2(y, x);
+        return new Coordinates(
+                BigDecimal.valueOf(Math.toDegrees(lat)).setScale(INTERMEDIATE_SCALE, RoundingMode.HALF_UP),
+                BigDecimal.valueOf(Math.toDegrees(lon)).setScale(INTERMEDIATE_SCALE, RoundingMode.HALF_UP));
+    }
+
+    private static BigDecimal diversionTimeMin(BigDecimal distanceNm, BigDecimal speedKt) {
+        return distanceNm.divide(speedKt, 12, RoundingMode.HALF_UP)
+                .multiply(SIXTY)
+                .setScale(TIME_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static long minutesToSeconds(BigDecimal minutes) {
+        return minutes.multiply(SIXTY).setScale(0, RoundingMode.HALF_UP).longValueExact();
+    }
+
     static Runway longestRunway(Airport airport) {
         return airport.runways().stream()
                 .sorted(Comparator.comparingInt(Runway::lengthM).reversed()
@@ -509,5 +729,8 @@ public class FlightPlanCalculator {
     }
 
     private record AlternateSelection(ScoredAlternate selected, List<AlternateResult> topThree) {
+    }
+
+    private record EtopsSample(Coordinates coordinates, BigDecimal elapsedMin, Airport nearest, BigDecimal distanceNm) {
     }
 }

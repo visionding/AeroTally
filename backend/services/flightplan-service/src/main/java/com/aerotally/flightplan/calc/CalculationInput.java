@@ -19,5 +19,24 @@ public record CalculationInput(
         String routeText,
         String alternateIcao,
         BigDecimal alternateRadiusNm,
-        long extraFuelKg) {
+        long extraFuelKg,
+        int etopsMinutes) {
+
+    public CalculationInput(String origin,
+                            String destination,
+                            String aircraftType,
+                            String fuelPolicyId,
+                            Instant etdUtc,
+                            long payloadKg,
+                            BigDecimal costIndex,
+                            int cruiseAltitudeFt,
+                            RouteMode routeMode,
+                            String routeText,
+                            String alternateIcao,
+                            BigDecimal alternateRadiusNm,
+                            long extraFuelKg) {
+        this(origin, destination, aircraftType, fuelPolicyId, etdUtc, payloadKg, costIndex,
+                cruiseAltitudeFt, routeMode, routeText, alternateIcao, alternateRadiusNm,
+                extraFuelKg, 0);
+    }
 }

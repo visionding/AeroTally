@@ -56,6 +56,8 @@ public class OfpRenderer {
         row(sb, "燃油政策", escape(input.getFuelPolicyId()) + "，额外油 " + input.getExtraFuelKg() + " kg");
         row(sb, "备降", input.getAlternateIcao() == null ? "自动推荐（半径 " + input.getAlternateRadiusNm() + " NM）"
                 : escape(input.getAlternateIcao()) + "（半径 " + input.getAlternateRadiusNm() + " NM）");
+        row(sb, "ETOPS", input.getEtopsMinutes() == null || input.getEtopsMinutes() == 0
+                ? "关闭" : input.getEtopsMinutes() + " 分钟（演示级评估）");
         sb.append("</tbody></table>");
 
         sb.append("<h2>摘要</h2><table><tbody>");
@@ -118,6 +120,60 @@ public class OfpRenderer {
                     .append("</td></tr>");
         }
         sb.append("</tbody></table>");
+
+        if (result.getEtops() != null) {
+            var etops = result.getEtops();
+            sb.append("<h2>ETOPS 评估（演示级）</h2><table><tbody>");
+            if (!Boolean.TRUE.equals(etops.getEnabled())) {
+                row(sb, "状态", "未启用（etopsMinutes=0）");
+            } else {
+                row(sb, "规则时间 / 改航速度 / 半径", etops.getRuleTimeMin() + " min / "
+                        + etops.getDiversionSpeedKt() + " kt / " + etops.getRadiusNm() + " NM");
+                row(sb, "最大改航距离 / 时间",
+                        (etops.getMaxDiversionDistanceNm() == null ? "—" : etops.getMaxDiversionDistanceNm() + " NM")
+                                + " / " + (etops.getMaxDiversionTimeMin() == null ? "—" : etops.getMaxDiversionTimeMin() + " min"));
+                row(sb, "评估结论", (Boolean.TRUE.equals(etops.getWithinLimit()) ? "符合限制" : "超出限制")
+                        + "，合格机场 " + etops.getSuitableAirportCount() + " 个");
+                if (etops.getCriticalPoint() != null) {
+                    var critical = etops.getCriticalPoint();
+                    row(sb, "关键点", "lat " + critical.getLat() + " / lon " + critical.getLon()
+                            + " · elapsed " + critical.getElapsedMin() + " min · 最近机场 "
+                            + escape(critical.getNearestIcao()) + " " + critical.getNearestDistanceNm() + " NM / "
+                            + critical.getNearestTimeMin() + " min");
+                }
+            }
+            sb.append("</tbody></table>");
+            if (Boolean.TRUE.equals(etops.getEnabled()) && etops.getAlternates() != null
+                    && !etops.getAlternates().isEmpty()) {
+                sb.append("<table><thead><tr><th>合格机场</th><th>名称</th><th>距航路 NM</th>")
+                        .append("<th>最长跑道 m</th><th>天气可用</th></tr></thead><tbody>");
+                for (var alt : etops.getAlternates()) {
+                    sb.append("<tr><td>").append(escape(alt.getIcao())).append("</td><td>")
+                            .append(escape(alt.getName())).append("</td><td>")
+                            .append(alt.getDistanceToRouteNm()).append("</td><td>")
+                            .append(alt.getRunwayLengthM()).append("</td><td>")
+                            .append(Boolean.TRUE.equals(alt.getWeatherOk()) ? "是" : "否")
+                            .append("</td></tr>");
+                }
+                sb.append("</tbody></table>");
+            }
+        }
+
+        if (result.getTrajectory() != null && !result.getTrajectory().isEmpty()) {
+            sb.append("<h2>4D 航迹（演示级）</h2><table><thead><tr><th>#</th><th>点</th><th>阶段</th>")
+                    .append("<th>时间 UTC</th><th>累计 min</th><th>高度 ft</th><th>lat / lon</th></tr></thead><tbody>");
+            for (var point : result.getTrajectory()) {
+                sb.append("<tr><td>").append(point.getSeq()).append("</td><td>")
+                        .append(escape(point.getIdent())).append("</td><td>")
+                        .append(point.getPhase() == null ? "" : point.getPhase().getValue()).append("</td><td>")
+                        .append(escape(String.valueOf(point.getTimeUtc()))).append("</td><td>")
+                        .append(point.getElapsedMin()).append("</td><td>")
+                        .append(point.getAltitudeFt()).append("</td><td>")
+                        .append(point.getLat()).append(" / ").append(point.getLon())
+                        .append("</td></tr>");
+            }
+            sb.append("</tbody></table>");
+        }
 
         sb.append("<h2>告警</h2><table><thead><tr><th>级别</th><th>代码</th><th>说明</th></tr></thead><tbody>");
         for (Warning warning : result.getWarnings()) {
@@ -211,6 +267,46 @@ public class OfpRenderer {
         for (AlternateResult alt : result.getAlternates()) {
             lines.add("  #" + alt.getRank() + " " + alt.getIcao() + "  DIST " + alt.getDistanceNm()
                     + " NM  WX_OK " + alt.getWeatherOk() + "  SCORE " + alt.getScore());
+        }
+        if (result.getEtops() != null) {
+            var etops = result.getEtops();
+            lines.add("");
+            lines.add("ETOPS (DEMO)");
+            if (!Boolean.TRUE.equals(etops.getEnabled())) {
+                lines.add("  DISABLED");
+            } else {
+                lines.add("  RULE " + etops.getRuleTimeMin() + " MIN  DIVERSION SPEED "
+                        + etops.getDiversionSpeedKt() + " KT  RADIUS " + etops.getRadiusNm() + " NM");
+                lines.add("  MAX " + (etops.getMaxDiversionDistanceNm() == null ? "-" : etops.getMaxDiversionDistanceNm())
+                        + " NM / " + (etops.getMaxDiversionTimeMin() == null ? "-" : etops.getMaxDiversionTimeMin())
+                        + " MIN  WITHIN_LIMIT " + etops.getWithinLimit() + "  SUITABLE "
+                        + etops.getSuitableAirportCount());
+                if (etops.getCriticalPoint() != null) {
+                    var critical = etops.getCriticalPoint();
+                    lines.add("  CRITICAL LAT " + critical.getLat() + " LON " + critical.getLon()
+                            + " ELAPSED " + critical.getElapsedMin() + " MIN  NEAREST "
+                            + critical.getNearestIcao() + " " + critical.getNearestDistanceNm()
+                            + " NM / " + critical.getNearestTimeMin() + " MIN");
+                }
+                if (etops.getAlternates() != null) {
+                    for (var alt : etops.getAlternates()) {
+                        lines.add("  ETOPS_ALT " + alt.getIcao() + "  ROUTE_DIST " + alt.getDistanceToRouteNm()
+                                + " NM  RWY " + alt.getRunwayLengthM() + " M  WX_OK " + alt.getWeatherOk());
+                    }
+                }
+            }
+        }
+        if (result.getTrajectory() != null && !result.getTrajectory().isEmpty()) {
+            lines.add("");
+            lines.add("4D TRAJECTORY (DEMO - SIMPLIFIED PROFILE)");
+            lines.add("  SEQ IDENT PHASE      TIME_UTC          ELAPSED_MIN  ALT_FT  LAT      LON");
+            for (var point : result.getTrajectory()) {
+                lines.add(String.format(Locale.ROOT, "  %3d %-5s %-10s %-17s %11s %7d  %8s %9s",
+                        point.getSeq(), point.getIdent(),
+                        point.getPhase() == null ? "-" : point.getPhase().getValue(),
+                        point.getTimeUtc() == null ? "-" : point.getTimeUtc().toInstant(),
+                        point.getElapsedMin(), point.getAltitudeFt(), point.getLat(), point.getLon()));
+            }
         }
         lines.add("");
         lines.add("WARNINGS");

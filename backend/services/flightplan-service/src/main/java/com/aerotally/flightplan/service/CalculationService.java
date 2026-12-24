@@ -19,11 +19,15 @@ import com.aerotally.flightplan.generated.model.AlternateResult;
 import com.aerotally.flightplan.generated.model.CalculationMeta;
 import com.aerotally.flightplan.generated.model.CalculationResultView;
 import com.aerotally.flightplan.generated.model.CalculationSummary;
+import com.aerotally.flightplan.generated.model.EtopsAlternate;
+import com.aerotally.flightplan.generated.model.EtopsCriticalPoint;
+import com.aerotally.flightplan.generated.model.EtopsResult;
 import com.aerotally.flightplan.generated.model.FlightPlanInput;
 import com.aerotally.flightplan.generated.model.FuelBreakdown;
 import com.aerotally.flightplan.generated.model.LegResult;
 import com.aerotally.flightplan.generated.model.Notam;
 import com.aerotally.flightplan.generated.model.StationWeather;
+import com.aerotally.flightplan.generated.model.TrajectoryPoint;
 import com.aerotally.flightplan.generated.model.Warning;
 import com.aerotally.flightplan.generated.model.WeatherBriefing;
 import com.aerotally.flightplan.generated.model.WeightResult;
@@ -114,6 +118,10 @@ public class CalculationService {
                 && (input.getAlternateRadiusNm() < 50 || input.getAlternateRadiusNm() > 500)) {
             throw validation("alternateRadiusNm", "备降半径必须在 50..500 NM 之间");
         }
+        int etopsMinutes = input.getEtopsMinutes() == null ? 0 : input.getEtopsMinutes();
+        if (etopsMinutes != 0 && (etopsMinutes < 60 || etopsMinutes > 370)) {
+            throw validation("etopsMinutes", "ETOPS 改航时间须为 0（关闭）或 60–370 分钟");
+        }
         String alternateIcao = input.getAlternateIcao();
         if (alternateIcao != null && !alternateIcao.isBlank()) {
             alternateIcao = alternateIcao.trim().toUpperCase(Locale.ROOT);
@@ -144,7 +152,8 @@ public class CalculationService {
                 .fuelPolicyId(input.getFuelPolicyId().trim())
                 .extraFuelKg(extraFuel)
                 .alternateIcao(alternateIcao)
-                .alternateRadiusNm(input.getAlternateRadiusNm());
+                .alternateRadiusNm(input.getAlternateRadiusNm())
+                .etopsMinutes(etopsMinutes);
     }
 
     public FlightPlanInput normalizeAndValidateDraftInput(FlightPlanInput rawInput, long tenantId) {
@@ -197,7 +206,8 @@ public class CalculationService {
                 input.getRouteText(),
                 input.getAlternateIcao(),
                 input.getAlternateRadiusNm() == null ? null : BigDecimal.valueOf(input.getAlternateRadiusNm()),
-                input.getExtraFuelKg());
+                input.getExtraFuelKg(),
+                input.getEtopsMinutes() == null ? 0 : input.getEtopsMinutes());
         CalculationContext context = new CalculationContext(
                 origin,
                 destination,
@@ -437,6 +447,55 @@ public class CalculationService {
             legs.add(mapped);
         }
         view.setLegs(legs);
+
+        List<TrajectoryPoint> trajectory = new ArrayList<>();
+        for (var point : result.trajectory()) {
+            TrajectoryPoint mapped = new TrajectoryPoint();
+            mapped.setSeq(point.seq());
+            mapped.setIdent(point.ident());
+            mapped.setLat(point.lat());
+            mapped.setLon(point.lon());
+            mapped.setTimeUtc(utc(point.timeUtc()));
+            mapped.setElapsedMin(point.elapsedMin());
+            mapped.setAltitudeFt(point.altitudeFt());
+            mapped.setPhase(TrajectoryPoint.PhaseEnum.fromValue(point.phase().name()));
+            trajectory.add(mapped);
+        }
+        view.setTrajectory(trajectory);
+
+        var calcEtops = result.etops();
+        EtopsResult etops = new EtopsResult();
+        etops.setEnabled(calcEtops.enabled());
+        etops.setRuleTimeMin(calcEtops.ruleTimeMin());
+        etops.setDiversionSpeedKt(calcEtops.diversionSpeedKt());
+        etops.setRadiusNm(calcEtops.radiusNm());
+        etops.setMaxDiversionDistanceNm(calcEtops.maxDiversionDistanceNm());
+        etops.setMaxDiversionTimeMin(calcEtops.maxDiversionTimeMin());
+        etops.setWithinLimit(calcEtops.withinLimit());
+        etops.setSuitableAirportCount(calcEtops.suitableAirportCount());
+        if (calcEtops.criticalPoint() != null) {
+            var calcCritical = calcEtops.criticalPoint();
+            EtopsCriticalPoint critical = new EtopsCriticalPoint();
+            critical.setLat(calcCritical.lat());
+            critical.setLon(calcCritical.lon());
+            critical.setElapsedMin(calcCritical.elapsedMin());
+            critical.setNearestIcao(calcCritical.nearestIcao());
+            critical.setNearestDistanceNm(calcCritical.nearestDistanceNm());
+            critical.setNearestTimeMin(calcCritical.nearestTimeMin());
+            etops.setCriticalPoint(critical);
+        }
+        List<EtopsAlternate> etopsAlternates = new ArrayList<>();
+        for (var alternate : calcEtops.alternates()) {
+            EtopsAlternate mapped = new EtopsAlternate();
+            mapped.setIcao(alternate.icao());
+            mapped.setName(alternate.name());
+            mapped.setDistanceToRouteNm(alternate.distanceToRouteNm());
+            mapped.setRunwayLengthM(alternate.runwayLengthM());
+            mapped.setWeatherOk(alternate.weatherOk());
+            etopsAlternates.add(mapped);
+        }
+        etops.setAlternates(etopsAlternates);
+        view.setEtops(etops);
 
         List<AlternateResult> alternates = new ArrayList<>();
         for (var alternate : result.alternates()) {
