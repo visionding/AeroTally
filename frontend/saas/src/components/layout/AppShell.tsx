@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
+  CreditCard,
   Database,
   LayoutDashboard,
   ListChecks,
@@ -11,6 +12,7 @@ import {
   PlaneTakeoff,
   Plus,
   UserRound,
+  Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePermission } from '@/lib/permissions';
@@ -25,6 +27,8 @@ const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }
   { match: (pathname) => /^\/plans\/[^/]+$/.test(pathname), title: '计划详情' },
   { match: (pathname) => pathname === '/fleet', title: '机队与性能' },
   { match: (pathname) => pathname === '/navdata', title: '基础数据' },
+  { match: (pathname) => pathname === '/team', title: '团队与权限' },
+  { match: (pathname) => pathname === '/subscription', title: '订阅与用量' },
 ];
 
 function pageTitle(pathname: string): string {
@@ -41,6 +45,8 @@ export function AppShell(): JSX.Element {
   const canCreatePlan = usePermission('flightplan:create');
   const canReadFleet = usePermission('fleet:read');
   const canReadNavdata = usePermission('navdata:read');
+  const canReadTeam = usePermission('team:read');
+  const canReadSubscription = usePermission('subscription:read');
   const pathname = location.pathname;
   const plansActive =
     pathname === '/plans' ||
@@ -146,6 +152,44 @@ export function AppShell(): JSX.Element {
             >
               <Database className="h-4 w-4" aria-hidden />
               基础数据
+            </NavLink>
+          ) : null}
+
+          {canReadTeam || canReadSubscription ? (
+            <div className="my-3 border-t border-white/10 pt-3" />
+          ) : null}
+
+          {canReadTeam ? (
+            <NavLink
+              to="/team"
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+                  isActive
+                    ? 'bg-white/10 font-medium text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                )
+              }
+            >
+              <Users className="h-4 w-4" aria-hidden />
+              团队与权限
+            </NavLink>
+          ) : null}
+
+          {canReadSubscription ? (
+            <NavLink
+              to="/subscription"
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+                  isActive
+                    ? 'bg-white/10 font-medium text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                )
+              }
+            >
+              <CreditCard className="h-4 w-4" aria-hidden />
+              订阅与用量
             </NavLink>
           ) : null}
         </div>

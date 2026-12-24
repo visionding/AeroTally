@@ -8,6 +8,8 @@ import { NavdataPage } from '@/pages/NavdataPage';
 import { NewPlanPage } from '@/pages/NewPlanPage';
 import { PlanDetailPage } from '@/pages/PlanDetailPage';
 import { PlansPage } from '@/pages/PlansPage';
+import { SubscriptionPage } from '@/pages/SubscriptionPage';
+import { TeamPage } from '@/pages/TeamPage';
 import { WorkspacePage } from '@/pages/WorkspacePage';
 import { usePermission } from '@/lib/permissions';
 import { useAuthStore } from '@/store/auth';
@@ -129,6 +131,22 @@ export function App(): JSX.Element {
           element={
             <PermissionRoute permission="navdata:read">
               <NavdataPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/team"
+          element={
+            <PermissionRoute permission="team:read">
+              <TeamPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/subscription"
+          element={
+            <PermissionRoute permission="subscription:read">
+              <SubscriptionPage />
             </PermissionRoute>
           }
         />
