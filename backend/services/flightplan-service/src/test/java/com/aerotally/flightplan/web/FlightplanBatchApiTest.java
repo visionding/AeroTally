@@ -98,6 +98,7 @@ class FlightplanBatchApiTest {
     void setUp() {
         messagePublisher.clear();
         jdbcTemplate.update("DELETE FROM calc_job");
+        jdbcTemplate.update("DELETE FROM calc_failure");
         jdbcTemplate.update("DELETE FROM flight_plan_idempotency");
         jdbcTemplate.update("DELETE FROM flight_plan_snapshot");
         jdbcTemplate.update("DELETE FROM flight_plan");
@@ -242,6 +243,7 @@ class FlightplanBatchApiTest {
         calcJobWorker.execute(firstJob);
         Integer planCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
         assertThat(planCount).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM calc_failure", Integer.class)).isZero();
     }
 
     @Test
@@ -289,6 +291,13 @@ class FlightplanBatchApiTest {
         assertThat(failed.path("finishedAt").isTextual()).isTrue();
         Integer plans = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM flight_plan", Integer.class);
         assertThat(plans).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM calc_failure", Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT error_code FROM calc_failure WHERE tenant_id = 1", String.class))
+                .isEqualTo("QUOTA_EXCEEDED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT message FROM calc_failure WHERE tenant_id = 1", String.class))
+                .contains("配额");
     }
 
     @Test

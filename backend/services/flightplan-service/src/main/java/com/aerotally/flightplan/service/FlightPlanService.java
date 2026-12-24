@@ -115,7 +115,7 @@ public class FlightPlanService {
 
     public CalculationPreview preview(FlightPlanInput input) {
         Actor actor = requireActor();
-        TimedPrepared timed = prepareMeasured(input, actor.tenantId(), null);
+        TimedPrepared timed = prepareMeasured(input, actor.tenantId(), null, true);
         CalculationService.PreparedCalculation prepared = timed.prepared();
         CalculationPreview preview = new CalculationPreview();
         preview.setInput(prepared.input());
@@ -124,7 +124,7 @@ public class FlightPlanService {
     }
 
     public FlightPlanDetail create(CreateFlightPlanRequest request, String idempotencyKey) {
-        return createForActor(request, idempotencyKey, requireActor());
+        return createForActor(request, idempotencyKey, requireActor(), true);
     }
 
     /**
@@ -135,10 +135,11 @@ public class FlightPlanService {
                 .input(rawInput)
                 .draft(false)
                 .calculate(true);
-        return createForActor(request, null, new Actor(tenantId, userId));
+        return createForActor(request, null, new Actor(tenantId, userId), false);
     }
 
-    private FlightPlanDetail createForActor(CreateFlightPlanRequest request, String idempotencyKey, Actor actor) {
+    private FlightPlanDetail createForActor(CreateFlightPlanRequest request, String idempotencyKey, Actor actor,
+                                            boolean recordFailure) {
         if (request == null || request.getInput() == null) {
             throw validation("input", "计算输入不能为空");
         }
@@ -182,7 +183,7 @@ public class FlightPlanService {
         String quotaKey = UUID.randomUUID().toString();
         quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_CREATE, requestHash);
         try {
-            TimedPrepared timed = prepareMeasured(normalizedInput, actor.tenantId(), null);
+            TimedPrepared timed = prepareMeasured(normalizedInput, actor.tenantId(), null, recordFailure);
             CalculationService.PreparedCalculation prepared = timed.prepared();
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), 1));
@@ -253,7 +254,7 @@ public class FlightPlanService {
         String quotaKey = UUID.randomUUID().toString();
         quotaClient.consume(actor.tenantId(), quotaKey, TRIGGER_RECALCULATE, requestHash);
         try {
-            TimedPrepared timed = prepareMeasured(input, actor.tenantId(), plan.getPlanNo());
+            TimedPrepared timed = prepareMeasured(input, actor.tenantId(), plan.getPlanNo(), true);
             CalculationService.PreparedCalculation prepared = timed.prepared();
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), nextVersion));
@@ -477,14 +478,17 @@ public class FlightPlanService {
         return plan;
     }
 
-    private TimedPrepared prepareMeasured(FlightPlanInput input, long tenantId, String planNo) {
+    private TimedPrepared prepareMeasured(FlightPlanInput input, long tenantId, String planNo,
+                                          boolean recordFailure) {
         long started = System.nanoTime();
         try {
             CalculationService.PreparedCalculation prepared = calculationService.prepare(input, tenantId);
             long elapsedMs = Math.max(0L, (System.nanoTime() - started) / 1_000_000L);
             return new TimedPrepared(prepared, elapsedMs);
         } catch (RuntimeException ex) {
-            recordCalcFailure(tenantId, planNo, ex);
+            if (recordFailure) {
+                recordCalcFailure(tenantId, planNo, ex);
+            }
             throw ex;
         }
     }

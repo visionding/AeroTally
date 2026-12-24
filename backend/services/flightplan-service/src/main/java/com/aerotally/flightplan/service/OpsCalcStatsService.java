@@ -20,7 +20,8 @@ import java.util.List;
 
 /**
  * Read-only calculation statistics for the IAM monitor BFF.
- * Successful runs come from immutable plan snapshots (with duration_ms); failures come from calc_failure.
+ * Queued/running counts come from async calc_job rows created in the range; successful runs come from
+ * immutable plan snapshots (with duration_ms); failures come from calc_failure (including failed async jobs).
  */
 @Service
 public class OpsCalcStatsService {
@@ -47,6 +48,14 @@ public class OpsCalcStatsService {
         MapSqlParameterSource range = new MapSqlParameterSource()
                 .addValue("from", from)
                 .addValue("to", to);
+        Long queued = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM calc_job WHERE status = 'QUEUED' "
+                        + "AND created_at >= :from AND created_at <= :to",
+                range, Long.class);
+        Long running = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM calc_job WHERE status = 'RUNNING' "
+                        + "AND created_at >= :from AND created_at <= :to",
+                range, Long.class);
         Long succeeded = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flight_plan_snapshot WHERE calculated_at >= :from AND calculated_at <= :to",
                 range, Long.class);
@@ -75,6 +84,8 @@ public class OpsCalcStatsService {
         return new OpsCalcStats()
                 .from(from)
                 .to(to)
+                .queued(queued == null ? 0 : queued.intValue())
+                .running(running == null ? 0 : running.intValue())
                 .succeeded((int) succeededCount)
                 .failed((int) failedCount)
                 .failureRate(failureRate(succeededCount, failedCount))
