@@ -32,6 +32,26 @@ aerotally:
   security:
     issuer: ${JWT_ISSUER:at-iam}
     audience: ${JWT_AUDIENCE:at-api}
+  aero-info:
+    weather:
+      provider: ${AERO_INFO_WEATHER_PROVIDER:mock}
+    notam:
+      provider: ${AERO_INFO_NOTAM_PROVIDER:mock}
+    noaa-awc:
+      base-url: ${NOAA_AWC_BASE_URL:https://aviationweather.gov/api/data}
+      connect-timeout: ${NOAA_AWC_CONNECT_TIMEOUT:2s}
+      read-timeout: ${NOAA_AWC_READ_TIMEOUT:5s}
+      user-agent: ${NOAA_AWC_USER_AGENT:AeroTally-AeroInfo/0.1}
+      fallback-to-mock: ${NOAA_AWC_FALLBACK_TO_MOCK:true}
+    faa-notam:
+      base-url: ${FAA_NOTAM_BASE_URL:https://external-api.faa.gov/notamapi/v1}
+      client-id: ${FAA_NOTAM_CLIENT_ID:}
+      client-secret: ${FAA_NOTAM_CLIENT_SECRET:}
+      connect-timeout: ${FAA_NOTAM_CONNECT_TIMEOUT:2s}
+      read-timeout: ${FAA_NOTAM_READ_TIMEOUT:6s}
+      page-size: ${FAA_NOTAM_PAGE_SIZE:50}
+      max-pages: ${FAA_NOTAM_MAX_PAGES:2}
+      fallback-to-mock: ${FAA_NOTAM_FALLBACK_TO_MOCK:true}
 
 management:
   endpoints:

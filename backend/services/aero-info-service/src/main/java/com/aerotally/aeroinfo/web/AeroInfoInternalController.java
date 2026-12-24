@@ -7,7 +7,7 @@ import com.aerotally.aeroinfo.generated.model.AeroBriefingResult;
 import com.aerotally.aeroinfo.generated.model.BriefingPoint;
 import com.aerotally.aeroinfo.generated.model.WindProfile;
 import com.aerotally.aeroinfo.notam.NotamProvider;
-import com.aerotally.aeroinfo.weather.MockWeatherProvider;
+import com.aerotally.aeroinfo.notam.NotamRecord;
 import com.aerotally.aeroinfo.weather.WeatherObservation;
 import com.aerotally.aeroinfo.weather.WindObservation;
 import com.aerotally.aeroinfo.weather.WeatherProvider;
@@ -74,23 +74,25 @@ public class AeroInfoInternalController implements AeroInfoInternalApi {
         }
 
         List<com.aerotally.aeroinfo.generated.model.WeatherSnapshot> stationWeather = new ArrayList<>();
+        boolean stale = false;
         for (String station : stationSet) {
             WeatherObservation metar = weatherProvider.metar(station, etd);
             WeatherObservation taf = weatherProvider.taf(station, etd);
+            stale |= metar.stale() || taf.stale();
             stationWeather.add(WeatherController.toSnapshot(metar));
             stationWeather.add(WeatherController.toSnapshot(taf));
         }
 
-        List<com.aerotally.aeroinfo.generated.model.Notam> notams = notamProvider
-                .forStations(stationSet, etd, eta)
-                .stream()
+        List<NotamRecord> notamRecords = notamProvider.forStations(stationSet, etd, eta);
+        stale |= notamRecords.stream().anyMatch(NotamRecord::stale);
+        List<com.aerotally.aeroinfo.generated.model.Notam> notams = notamRecords.stream()
                 .map(NotamController::toNotam)
                 .toList();
 
         AeroBriefing briefing = new AeroBriefing();
         briefing.setGeneratedAt(OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
-        briefing.setSource(MockWeatherProvider.SOURCE);
-        briefing.setStale(false);
+        briefing.setSource(combineSources(weatherProvider.source(), notamProvider.source()));
+        briefing.setStale(stale);
         briefing.setWinds(winds);
         briefing.setStationWeather(stationWeather);
         briefing.setNotams(notams);
@@ -101,6 +103,17 @@ public class AeroInfoInternalController implements AeroInfoInternalApi {
         body.setData(briefing);
         body.setTraceId(TraceContext.currentTraceId());
         return ResponseEntity.ok(body);
+    }
+
+    private static String combineSources(String weatherSource, String notamSource) {
+        Set<String> sources = new LinkedHashSet<>();
+        if (weatherSource != null && !weatherSource.isBlank()) {
+            sources.add(weatherSource);
+        }
+        if (notamSource != null && !notamSource.isBlank()) {
+            sources.add(notamSource);
+        }
+        return sources.isEmpty() ? "UNKNOWN" : String.join("+", sources);
     }
 
     private static WindProfile toWind(WindObservation observation) {

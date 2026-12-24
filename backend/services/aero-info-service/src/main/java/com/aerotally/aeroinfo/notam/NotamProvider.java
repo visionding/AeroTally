@@ -10,4 +10,9 @@ import java.util.List;
 public interface NotamProvider {
 
     List<NotamRecord> forStations(Collection<String> stations, Instant from, Instant to);
+
+    /**
+     * Stable source label for records returned by this provider.
+     */
+    String source();
 }
