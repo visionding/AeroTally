@@ -71,7 +71,13 @@ export function InviteMemberDialog({
         onClose();
         return;
       }
-      toast.success('邀请已创建');
+      if (data.emailDelivery === 'SENT') {
+        toast.success('邀请已创建，邀请邮件已发送');
+      } else if (data.emailDelivery === 'FAILED') {
+        toast.warning('邀请已创建，但邀请邮件发送失败');
+      } else {
+        toast.success('邀请已创建');
+      }
       onCreated(data);
     },
     onError: (error) => {
@@ -150,7 +156,7 @@ export function InviteMemberDialog({
         <form onSubmit={onSubmit} noValidate className="space-y-4 px-6 py-5">
           {formError ? <Alert variant="destructive">{formError}</Alert> : null}
           <Alert className="border-border bg-secondary/40 text-xs text-muted-foreground">
-            当前环境不发送真实邮件：创建后会生成一次性邀请链接，请复制并通过安全渠道转交受邀人。
+            创建后会生成 7 天有效的一次性邀请链接。若当前环境已启用 SMTP 邮件，系统会同时自动发送邀请邮件；否则请复制链接并通过安全渠道转交受邀人。
           </Alert>
 
           <div className="space-y-1.5">
