@@ -90,7 +90,8 @@ public class GatewaySecurityConfig {
             String path = exchange.getRequest().getPath().pathWithinApplication().value();
             if ("/api/v1/auth/login".equals(path) || "/api/v1/auth/refresh".equals(path)
                     || "/api/v1/auth/select-tenant".equals(path)
-                    || "/api/v1/auth/accept-invitation".equals(path)) {
+                    || "/api/v1/auth/accept-invitation".equals(path)
+                    || path.startsWith("/api/v1/auth/sso/")) {
                 // Public auth endpoints: refresh uses the cookie, select-tenant uses a one-time selection token
                 // validated by iam-service. Never let a stale/invalid Authorization header block them.
                 return Mono.empty();
@@ -117,6 +118,7 @@ public class GatewaySecurityConfig {
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/select-tenant",
                                 "/api/v1/auth/accept-invitation",
+                                "/api/v1/auth/sso/**",
                                 "/.well-known/jwks.json",
                                 "/actuator/health",
                                 "/actuator/health/**",
