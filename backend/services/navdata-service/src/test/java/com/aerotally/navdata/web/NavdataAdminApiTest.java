@@ -309,6 +309,136 @@ class NavdataAdminApiTest {
     }
 
     @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void aircraftTypesCanBeCreatedUpdatedAndValidated() throws Exception {
+        String createBody = """
+                {
+                  "icaoCode": "E190",
+                  "name": "Embraer E190",
+                  "category": "NARROW_BODY",
+                  "tasKt": 440,
+                  "fuelFlowKgH": 2100,
+                  "mtowKg": 51800,
+                  "mlwKg": 44000,
+                  "mzfwKg": 40000,
+                  "dowKg": 28000,
+                  "maxFuelKg": 13000,
+                  "runwayLenM": 1600
+                }
+                """;
+        mockMvc.perform(post("/api/v1/aircraft-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.id").value("E190"))
+                .andExpect(jsonPath("$.data.icaoCode").value("E190"))
+                .andExpect(jsonPath("$.data.runwayLenM").value(1600));
+
+        mockMvc.perform(post("/api/v1/aircraft-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        String invalidBody = createBody.replace("\"E190\"", "\"E191\"")
+                .replace("\"mlwKg\": 44000", "\"mlwKg\": 20000");
+        mockMvc.perform(post("/api/v1/aircraft-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(put("/api/v1/aircraft-types/E190")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody
+                                .replace("\"E190\"", "\"E195\"")
+                                .replace("Embraer E190", "Embraer E195")
+                                .replace("\"runwayLenM\": 1600", "\"runwayLenM\": 1800")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value("E190"))
+                .andExpect(jsonPath("$.data.icaoCode").value("E195"))
+                .andExpect(jsonPath("$.data.name").value("Embraer E195"))
+                .andExpect(jsonPath("$.data.runwayLenM").value(1800));
+
+        mockMvc.perform(put("/api/v1/aircraft-types/E190")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody.replace("\"E190\"", "\"A320\"")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        mockMvc.perform(put("/api/v1/aircraft-types/NOPE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody.replace("\"E190\"", "\"NOPE\"")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void fuelPoliciesCanBeCreatedUpdatedAndValidated() throws Exception {
+        String createBody = """
+                {
+                  "name": "测试政策",
+                  "contingencyPct": 5,
+                  "finalReserveMin": 45,
+                  "holdingFlowKgH": 2400,
+                  "taxiKg": 220,
+                  "taxiMin": 20,
+                  "tankeringEnabled": false
+                }
+                """;
+        MvcResult created = mockMvc.perform(post("/api/v1/fuel-policies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.id", startsWith("fp_")))
+                .andExpect(jsonPath("$.data.name").value("测试政策"))
+                .andExpect(jsonPath("$.data.taxiMin").value(20))
+                .andExpect(jsonPath("$.data.tankeringEnabled").value(false))
+                .andReturn();
+        String id = objectMapper.readTree(created.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        mockMvc.perform(put("/api/v1/fuel-policies/" + id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "测试政策更新",
+                                  "contingencyPct": 8.5,
+                                  "finalReserveMin": 60,
+                                  "holdingFlowKgH": 2600,
+                                  "taxiKg": 250,
+                                  "tankeringEnabled": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.name").value("测试政策更新"))
+                .andExpect(jsonPath("$.data.contingencyPct").value(8.5))
+                .andExpect(jsonPath("$.data.finalReserveMin").value(60))
+                .andExpect(jsonPath("$.data.taxiMin").value(15))
+                .andExpect(jsonPath("$.data.tankeringEnabled").value(true));
+
+        mockMvc.perform(post("/api/v1/fuel-policies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody.replace("\"contingencyPct\": 5", "\"contingencyPct\": 101")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/v1/fuel-policies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody.replace("\"holdingFlowKgH\": 2400", "\"holdingFlowKgH\": 0")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(put("/api/v1/fuel-policies/fp_unknown")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
     void writeEndpointsRequireAuthentication() throws Exception {
         mockMvc.perform(post("/api/v1/airports")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -342,6 +472,37 @@ class NavdataAdminApiTest {
                                 """))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/airac/cycles/cy_1/publish"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/aircraft-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "icaoCode": "E190",
+                                  "name": "Embraer E190",
+                                  "category": "NARROW_BODY",
+                                  "tasKt": 440,
+                                  "fuelFlowKgH": 2100,
+                                  "mtowKg": 51800,
+                                  "mlwKg": 44000,
+                                  "mzfwKg": 40000,
+                                  "dowKg": 28000,
+                                  "maxFuelKg": 13000,
+                                  "runwayLenM": 1600
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/v1/fuel-policies/standard-jet")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "标准喷气机",
+                                  "contingencyPct": 5,
+                                  "finalReserveMin": 45,
+                                  "holdingFlowKgH": 2400,
+                                  "taxiKg": 220,
+                                  "tankeringEnabled": false
+                                }
+                                """))
                 .andExpect(status().isForbidden());
         importFile("2613", "2027-02-04T00:00:00Z", "2027-03-04T00:00:00Z", "sample.json", VALID_IMPORT_BODY)
                 .andExpect(status().isForbidden());

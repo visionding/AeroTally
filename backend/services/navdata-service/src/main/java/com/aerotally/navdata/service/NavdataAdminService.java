@@ -3,26 +3,36 @@ package com.aerotally.navdata.service;
 import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.id.PublicId;
+import com.aerotally.navdata.domain.entity.AircraftTypeEntity;
 import com.aerotally.navdata.domain.entity.AirportEntity;
 import com.aerotally.navdata.domain.entity.AirwayEntity;
 import com.aerotally.navdata.domain.entity.AirwaySegmentEntity;
+import com.aerotally.navdata.domain.entity.FuelPolicyEntity;
 import com.aerotally.navdata.domain.entity.RunwayEntity;
 import com.aerotally.navdata.domain.entity.WaypointEntity;
+import com.aerotally.navdata.domain.mapper.AircraftTypeEntityMapper;
 import com.aerotally.navdata.domain.mapper.AirportEntityMapper;
 import com.aerotally.navdata.domain.mapper.AirwayEntityMapper;
 import com.aerotally.navdata.domain.mapper.AirwaySegmentEntityMapper;
+import com.aerotally.navdata.domain.mapper.FuelPolicyEntityMapper;
 import com.aerotally.navdata.domain.mapper.RunwayEntityMapper;
 import com.aerotally.navdata.domain.mapper.WaypointEntityMapper;
+import com.aerotally.navdata.generated.model.AircraftType;
+import com.aerotally.navdata.generated.model.AircraftTypeUpsertRequest;
 import com.aerotally.navdata.generated.model.AirportDetail;
 import com.aerotally.navdata.generated.model.AirportUpsertRequest;
 import com.aerotally.navdata.generated.model.AirwayDetail;
 import com.aerotally.navdata.generated.model.AirwaySegment;
 import com.aerotally.navdata.generated.model.AirwayUpsertRequest;
+import com.aerotally.navdata.generated.model.FuelPolicy;
+import com.aerotally.navdata.generated.model.FuelPolicyUpsertRequest;
 import com.aerotally.navdata.generated.model.Runway;
 import com.aerotally.navdata.generated.model.Waypoint;
 import com.aerotally.navdata.generated.model.WaypointUpsertRequest;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +42,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -45,26 +56,37 @@ public class NavdataAdminService {
     private static final Pattern WAYPOINT_IDENT = Pattern.compile("^[A-Z0-9]{1,5}$");
     private static final Pattern AIRWAY_DESIGNATOR = Pattern.compile("^[A-Z0-9]{1,8}$");
     private static final Pattern RUNWAY_DESIGNATOR = Pattern.compile("^[0-9A-Z/]{1,8}$");
+    private static final Pattern AIRCRAFT_ICAO = Pattern.compile("^[A-Z0-9]{2,8}$");
+    private static final long MAX_WEIGHT_KG = 9_999_999_999L;
 
     private final AirportEntityMapper airportMapper;
     private final RunwayEntityMapper runwayMapper;
     private final WaypointEntityMapper waypointMapper;
     private final AirwayEntityMapper airwayMapper;
     private final AirwaySegmentEntityMapper airwaySegmentMapper;
+    private final AircraftTypeEntityMapper aircraftTypeMapper;
+    private final FuelPolicyEntityMapper fuelPolicyMapper;
     private final NavdataQueryService queryService;
+    private final ObjectMapper objectMapper;
 
     public NavdataAdminService(AirportEntityMapper airportMapper,
                                RunwayEntityMapper runwayMapper,
                                WaypointEntityMapper waypointMapper,
                                AirwayEntityMapper airwayMapper,
                                AirwaySegmentEntityMapper airwaySegmentMapper,
-                               NavdataQueryService queryService) {
+                               AircraftTypeEntityMapper aircraftTypeMapper,
+                               FuelPolicyEntityMapper fuelPolicyMapper,
+                               NavdataQueryService queryService,
+                               ObjectMapper objectMapper) {
         this.airportMapper = airportMapper;
         this.runwayMapper = runwayMapper;
         this.waypointMapper = waypointMapper;
         this.airwayMapper = airwayMapper;
         this.airwaySegmentMapper = airwaySegmentMapper;
+        this.aircraftTypeMapper = aircraftTypeMapper;
+        this.fuelPolicyMapper = fuelPolicyMapper;
         this.queryService = queryService;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -186,6 +208,192 @@ public class NavdataAdminService {
                 .set(AirwayEntity::getUpperFt, input.upperFt()));
         replaceSegments(airwayId, input.segments());
         return queryService.getAirway(publicId);
+    }
+
+    @Transactional
+    public AircraftType createAircraftType(AircraftTypeUpsertRequest request) {
+        AircraftTypeInput input = validateAircraftType(request);
+        Long existing = aircraftTypeMapper.selectCount(new LambdaQueryWrapper<AircraftTypeEntity>()
+                .eq(AircraftTypeEntity::getId, input.icaoCode())
+                .or()
+                .eq(AircraftTypeEntity::getIcaoCode, input.icaoCode()));
+        if (existing != null && existing > 0) {
+            throw new ApiException(ErrorCode.CONFLICT, "机型代码已存在");
+        }
+        AircraftTypeEntity entity = new AircraftTypeEntity();
+        entity.setId(input.icaoCode());
+        applyAircraftType(entity, input);
+        aircraftTypeMapper.insert(entity);
+        return queryService.getAircraftType(input.icaoCode());
+    }
+
+    @Transactional
+    public AircraftType updateAircraftType(String id, AircraftTypeUpsertRequest request) {
+        AircraftTypeInput input = validateAircraftType(request);
+        AircraftTypeEntity existing = aircraftTypeMapper.selectById(id);
+        if (existing == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "机型模板不存在");
+        }
+        AircraftTypeEntity duplicate = aircraftTypeMapper.selectOne(
+                new LambdaQueryWrapper<AircraftTypeEntity>()
+                        .eq(AircraftTypeEntity::getIcaoCode, input.icaoCode()));
+        if (duplicate != null && !duplicate.getId().equals(id)) {
+            throw new ApiException(ErrorCode.CONFLICT, "机型代码已存在");
+        }
+        aircraftTypeMapper.update(null, new LambdaUpdateWrapper<AircraftTypeEntity>()
+                .eq(AircraftTypeEntity::getId, id)
+                .set(AircraftTypeEntity::getIcaoCode, input.icaoCode())
+                .set(AircraftTypeEntity::getName, input.name())
+                .set(AircraftTypeEntity::getCategory, input.category())
+                .set(AircraftTypeEntity::getTasKt, input.tasKt())
+                .set(AircraftTypeEntity::getFuelFlowKgH, input.fuelFlowKgH())
+                .set(AircraftTypeEntity::getMtowKg, input.mtowKg())
+                .set(AircraftTypeEntity::getMlwKg, input.mlwKg())
+                .set(AircraftTypeEntity::getMzfwKg, input.mzfwKg())
+                .set(AircraftTypeEntity::getDowKg, input.dowKg())
+                .set(AircraftTypeEntity::getMaxFuelKg, input.maxFuelKg())
+                .set(AircraftTypeEntity::getRunwayLenM, input.runwayLenM()));
+        return queryService.getAircraftType(id);
+    }
+
+    @Transactional
+    public FuelPolicy createFuelPolicy(FuelPolicyUpsertRequest request) {
+        FuelPolicyInput input = validateFuelPolicy(request);
+        String id;
+        do {
+            id = "fp_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        } while (fuelPolicyMapper.selectById(id) != null);
+        FuelPolicyEntity entity = new FuelPolicyEntity();
+        entity.setId(id);
+        entity.setName(input.name());
+        entity.setParams(writeFuelPolicyParams(input));
+        fuelPolicyMapper.insert(entity);
+        return queryService.getFuelPolicy(id);
+    }
+
+    @Transactional
+    public FuelPolicy updateFuelPolicy(String id, FuelPolicyUpsertRequest request) {
+        FuelPolicyInput input = validateFuelPolicy(request);
+        if (fuelPolicyMapper.selectById(id) == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "燃油政策模板不存在");
+        }
+        fuelPolicyMapper.update(null, new LambdaUpdateWrapper<FuelPolicyEntity>()
+                .eq(FuelPolicyEntity::getId, id)
+                .set(FuelPolicyEntity::getName, input.name())
+                .set(FuelPolicyEntity::getParams, writeFuelPolicyParams(input)));
+        return queryService.getFuelPolicy(id);
+    }
+
+    private void applyAircraftType(AircraftTypeEntity entity, AircraftTypeInput input) {
+        entity.setIcaoCode(input.icaoCode());
+        entity.setName(input.name());
+        entity.setCategory(input.category());
+        entity.setTasKt(input.tasKt());
+        entity.setFuelFlowKgH(input.fuelFlowKgH());
+        entity.setMtowKg(input.mtowKg());
+        entity.setMlwKg(input.mlwKg());
+        entity.setMzfwKg(input.mzfwKg());
+        entity.setDowKg(input.dowKg());
+        entity.setMaxFuelKg(input.maxFuelKg());
+        entity.setRunwayLenM(input.runwayLenM());
+    }
+
+    private AircraftTypeInput validateAircraftType(AircraftTypeUpsertRequest request) {
+        if (request == null) {
+            throw ApiException.validation("request", "请求体不能为空");
+        }
+        String icaoCode = trimToNull(request.getIcaoCode());
+        if (icaoCode == null) {
+            throw ApiException.validation("icaoCode", "机型代码不能为空");
+        }
+        icaoCode = icaoCode.toUpperCase(Locale.ROOT);
+        if (!AIRCRAFT_ICAO.matcher(icaoCode).matches()) {
+            throw ApiException.validation("icaoCode", "机型代码必须为 2–8 位大写字母或数字");
+        }
+        String name = requireText(request.getName(), "name", 128, "机型名称不能为空且不超过 128 字符");
+        String category = trimToNull(request.getCategory());
+        if (category == null) {
+            throw ApiException.validation("category", "机型类别不能为空");
+        }
+        category = category.toUpperCase(Locale.ROOT);
+        if (category.length() > 32) {
+            throw ApiException.validation("category", "机型类别不能超过 32 字符");
+        }
+        BigDecimal tasKt = requireRange(request.getTasKt(), "tasKt", 1, 2000, "巡航真空速必须在 1..2000 kt 之间");
+        BigDecimal fuelFlowKgH = requireRange(request.getFuelFlowKgH(), "fuelFlowKgH", 1, 100000,
+                "燃油流量必须在 1..100000 kg/h 之间");
+        Long mtowKg = requireWeight(request.getMtowKg(), "mtowKg", 1, "最大起飞重量必须大于 0");
+        Long mlwKg = requireWeight(request.getMlwKg(), "mlwKg", 1, "最大着陆重量必须大于 0");
+        Long mzfwKg = requireWeight(request.getMzfwKg(), "mzfwKg", 1, "最大无油重量必须大于 0");
+        Long dowKg = requireWeight(request.getDowKg(), "dowKg", 1, "使用空重必须大于 0");
+        Long maxFuelKg = requireWeight(request.getMaxFuelKg(), "maxFuelKg", 0, "最大燃油量不能为负数");
+        Integer runwayLenM = request.getRunwayLenM();
+        if (runwayLenM == null || runwayLenM < 0 || runwayLenM > 10000) {
+            throw ApiException.validation("runwayLenM", "所需跑道长度必须在 0..10000 m 之间");
+        }
+        if (dowKg > mzfwKg) {
+            throw ApiException.validation("mzfwKg", "最大无油重量不能小于使用空重");
+        }
+        if (mzfwKg > mlwKg) {
+            throw ApiException.validation("mlwKg", "最大着陆重量不能小于最大无油重量");
+        }
+        if (mlwKg > mtowKg) {
+            throw ApiException.validation("mtowKg", "最大起飞重量不能小于最大着陆重量");
+        }
+        return new AircraftTypeInput(icaoCode, name, category, tasKt, fuelFlowKgH,
+                mtowKg, mlwKg, mzfwKg, dowKg, maxFuelKg, runwayLenM);
+    }
+
+    private FuelPolicyInput validateFuelPolicy(FuelPolicyUpsertRequest request) {
+        if (request == null) {
+            throw ApiException.validation("request", "请求体不能为空");
+        }
+        String name = requireText(request.getName(), "name", 128, "政策名称不能为空且不超过 128 字符");
+        BigDecimal contingencyPct = requireRange(request.getContingencyPct(), "contingencyPct", 0, 100,
+                "备用油比例必须在 0..100% 之间");
+        Integer finalReserveMin = request.getFinalReserveMin();
+        if (finalReserveMin == null || finalReserveMin < 15 || finalReserveMin > 120) {
+            throw ApiException.validation("finalReserveMin", "最终储备时间必须在 15..120 分钟之间");
+        }
+        BigDecimal holdingFlowKgH = request.getHoldingFlowKgH();
+        if (holdingFlowKgH == null || holdingFlowKgH.compareTo(BigDecimal.ZERO) <= 0
+                || holdingFlowKgH.compareTo(BigDecimal.valueOf(100000)) > 0) {
+            throw ApiException.validation("holdingFlowKgH", "等待燃油流量必须大于 0 且不超过 100000 kg/h");
+        }
+        BigDecimal taxiKg = request.getTaxiKg();
+        if (taxiKg == null || taxiKg.compareTo(BigDecimal.ZERO) < 0
+                || taxiKg.compareTo(BigDecimal.valueOf(100000)) > 0) {
+            throw ApiException.validation("taxiKg", "滑行燃油不能为负数且不超过 100000 kg");
+        }
+        Integer taxiMin = request.getTaxiMin() == null ? 15 : request.getTaxiMin();
+        if (taxiMin < 0 || taxiMin > 240) {
+            throw ApiException.validation("taxiMin", "滑行时间必须在 0..240 分钟之间");
+        }
+        boolean tankeringEnabled = Boolean.TRUE.equals(request.getTankeringEnabled());
+        return new FuelPolicyInput(name, contingencyPct, finalReserveMin, holdingFlowKgH, taxiKg,
+                taxiMin, tankeringEnabled);
+    }
+
+    private String writeFuelPolicyParams(FuelPolicyInput input) {
+        FuelPolicyParams params = new FuelPolicyParams(
+                input.contingencyPct(),
+                input.finalReserveMin(),
+                input.holdingFlowKgH(),
+                input.taxiKg(),
+                input.taxiMin(),
+                input.tankeringEnabled());
+        try {
+            return objectMapper.writeValueAsString(params);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize fuel policy params", ex);
+        }
+    }
+
+    private static Long requireWeight(Long value, String field, long min, String message) {
+        if (value == null || value < min || value > MAX_WEIGHT_KG) {
+            throw ApiException.validation(field, message);
+        }
+        return value;
     }
 
     private AirportEntity findAirport(String icao) {
@@ -491,5 +699,15 @@ public class NavdataAdminService {
 
     private record SegmentInput(int seq, String fromIdent, String toIdent, BigDecimal distanceNm,
                                 String routeType) {
+    }
+
+    private record AircraftTypeInput(String icaoCode, String name, String category, BigDecimal tasKt,
+                                     BigDecimal fuelFlowKgH, Long mtowKg, Long mlwKg, Long mzfwKg,
+                                     Long dowKg, Long maxFuelKg, Integer runwayLenM) {
+    }
+
+    private record FuelPolicyInput(String name, BigDecimal contingencyPct, Integer finalReserveMin,
+                                   BigDecimal holdingFlowKgH, BigDecimal taxiKg, Integer taxiMin,
+                                   boolean tankeringEnabled) {
     }
 }

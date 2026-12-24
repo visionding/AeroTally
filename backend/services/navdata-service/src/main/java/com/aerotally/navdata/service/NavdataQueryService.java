@@ -264,6 +264,22 @@ public class NavdataQueryService {
         return result;
     }
 
+    public AircraftType getAircraftType(String id) {
+        AircraftTypeEntity entity = aircraftTypeMapper.selectById(id);
+        if (entity == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "机型模板不存在");
+        }
+        return toAircraftType(entity);
+    }
+
+    public FuelPolicy getFuelPolicy(String id) {
+        FuelPolicyEntity entity = fuelPolicyMapper.selectById(id);
+        if (entity == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "燃油政策模板不存在");
+        }
+        return toFuelPolicy(entity);
+    }
+
     public NavdataCycle getActiveCycle() {
         List<NavdataCycleEntity> cycles = cycleMapper.selectList(
                 new QueryWrapper<NavdataCycleEntity>().eq("status", "ACTIVE").orderByDesc("effective_from"));
