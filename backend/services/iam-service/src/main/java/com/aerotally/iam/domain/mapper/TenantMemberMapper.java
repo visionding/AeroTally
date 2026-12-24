@@ -110,4 +110,15 @@ public interface TenantMemberMapper extends BaseMapper<TenantMember> {
             WHERE id = #{id} AND tenant_id = #{tenantId}
             """)
     int updateStatus(@Param("id") long id, @Param("tenantId") long tenantId, @Param("status") String status);
+
+    @Select("""
+            SELECT m.user_id
+            FROM tenant_member m
+            JOIN user_account u ON u.id = m.user_id
+            WHERE m.tenant_id = #{tenantId}
+              AND m.status = 'ACTIVE'
+              AND u.status = 'ACTIVE'
+            ORDER BY m.user_id
+            """)
+    List<Long> findActiveUserIdsByTenant(@Param("tenantId") long tenantId);
 }

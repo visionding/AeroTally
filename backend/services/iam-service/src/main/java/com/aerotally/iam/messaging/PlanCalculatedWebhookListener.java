@@ -1,6 +1,6 @@
 package com.aerotally.iam.messaging;
 
-import com.aerotally.iam.service.WebhookDeliveryService;
+import com.aerotally.iam.service.PlanCalculatedEventHandler;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.springframework.context.annotation.Profile;
@@ -14,14 +14,14 @@ import org.springframework.stereotype.Component;
 @RocketMQMessageListener(topic = "at-plan-calculated", consumerGroup = "${aerotally.webhook.consumer-group:at-iam-webhook}")
 public class PlanCalculatedWebhookListener implements RocketMQListener<String> {
 
-    private final WebhookDeliveryService deliveryService;
+    private final PlanCalculatedEventHandler eventHandler;
 
-    public PlanCalculatedWebhookListener(WebhookDeliveryService deliveryService) {
-        this.deliveryService = deliveryService;
+    public PlanCalculatedWebhookListener(PlanCalculatedEventHandler eventHandler) {
+        this.eventHandler = eventHandler;
     }
 
     @Override
     public void onMessage(String message) {
-        deliveryService.handleEvent(message);
+        eventHandler.handleEvent(message);
     }
 }
