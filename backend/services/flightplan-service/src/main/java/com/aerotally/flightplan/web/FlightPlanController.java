@@ -3,6 +3,8 @@ package com.aerotally.flightplan.web;
 import com.aerotally.common.core.trace.TraceContext;
 import com.aerotally.flightplan.generated.api.FlightPlansApi;
 import com.aerotally.flightplan.generated.model.CalculateFlightPlanRequest;
+import com.aerotally.flightplan.generated.model.CompareRequest;
+import com.aerotally.flightplan.generated.model.FlightPlanCompareResult;
 import com.aerotally.flightplan.generated.model.CalculatePreviewResult;
 import com.aerotally.flightplan.generated.model.CreateFlightPlanRequest;
 import com.aerotally.flightplan.generated.model.FlightPlanDetailResult;
@@ -11,6 +13,7 @@ import com.aerotally.flightplan.generated.model.MessageResult;
 import com.aerotally.flightplan.generated.model.PlanVersionDetailResult;
 import com.aerotally.flightplan.generated.model.PlanVersionListResult;
 import com.aerotally.flightplan.generated.model.UpdateFlightPlanRequest;
+import com.aerotally.flightplan.service.FlightPlanCompareService;
 import com.aerotally.flightplan.service.FlightPlanService;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
@@ -23,9 +26,11 @@ import java.time.LocalDate;
 public class FlightPlanController implements FlightPlansApi {
 
     private final FlightPlanService service;
+    private final FlightPlanCompareService compareService;
 
-    public FlightPlanController(FlightPlanService service) {
+    public FlightPlanController(FlightPlanService service, FlightPlanCompareService compareService) {
         this.service = service;
+        this.compareService = compareService;
     }
 
     @Override
@@ -45,6 +50,17 @@ public class FlightPlanController implements FlightPlansApi {
     public ResponseEntity<FlightPlanDetailResult> createFlightPlan(CreateFlightPlanRequest request,
                                                                    String idempotencyKey) {
         return detail(service.create(request, idempotencyKey));
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('flightplan:read')")
+    public ResponseEntity<FlightPlanCompareResult> compareFlightPlans(CompareRequest request) {
+        FlightPlanCompareResult body = new FlightPlanCompareResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(compareService.compare(request));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.ok(body);
     }
 
     @Override
