@@ -4,10 +4,16 @@ import com.aerotally.common.core.error.ApiException;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.error.FieldIssue;
 import com.aerotally.common.security.auth.AuthUser;
+import com.aerotally.iam.domain.mapper.PlanRow;
 import com.aerotally.iam.domain.mapper.SubscriptionMapper;
+import com.aerotally.iam.domain.mapper.SubscriptionOrderMapper;
+import com.aerotally.iam.domain.mapper.SubscriptionOrderRow;
 import com.aerotally.iam.domain.mapper.SubscriptionRow;
 import com.aerotally.iam.domain.mapper.UsageRow;
+import com.aerotally.iam.generated.model.CreateSubscriptionOrderRequest;
 import com.aerotally.iam.generated.model.Subscription;
+import com.aerotally.iam.generated.model.SubscriptionOrder;
+import com.aerotally.iam.generated.model.SubscriptionPlan;
 import com.aerotally.iam.generated.model.UsagePage;
 import com.aerotally.iam.generated.model.UsageRecord;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -15,13 +21,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Tenant subscription, quota state and usage ledger queries.
@@ -31,13 +42,23 @@ public class SubscriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(SubscriptionService.class);
     private static final int MAX_PAGE = 10_000;
+    private static final Pattern PLAN_CODE = Pattern.compile("^[a-z0-9-]{1,32}$");
+    private static final DateTimeFormatter ORDER_TIME =
+            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
 
     private final SubscriptionMapper subscriptionMapper;
+    private final SubscriptionOrderMapper orderMapper;
     private final ObjectMapper objectMapper;
+    private final AuditLogService auditLogService;
 
-    public SubscriptionService(SubscriptionMapper subscriptionMapper, ObjectMapper objectMapper) {
+    public SubscriptionService(SubscriptionMapper subscriptionMapper,
+                               SubscriptionOrderMapper orderMapper,
+                               ObjectMapper objectMapper,
+                               AuditLogService auditLogService) {
         this.subscriptionMapper = subscriptionMapper;
+        this.orderMapper = orderMapper;
         this.objectMapper = objectMapper;
+        this.auditLogService = auditLogService;
     }
 
     public Subscription getSubscription(AuthUser actor) {
@@ -93,6 +114,123 @@ public class SubscriptionService {
                 .page(pageNo)
                 .size(pageSize)
                 .total((int) Math.min(Integer.MAX_VALUE, total));
+    }
+
+    public List<SubscriptionPlan> listPlans(AuthUser actor) {
+        requireTenant(actor);
+        return orderMapper.findActivePlans().stream().map(this::toPlan).toList();
+    }
+
+    public List<SubscriptionOrder> listOrders(AuthUser actor) {
+        long tenantId = requireTenant(actor);
+        return orderMapper.findOrders(tenantId).stream().map(SubscriptionService::toOrder).toList();
+    }
+
+    @Transactional
+    public SubscriptionOrder createOrder(AuthUser actor, CreateSubscriptionOrderRequest request) {
+        long tenantId = requireTenant(actor);
+        String planCode = request == null || request.getPlanCode() == null
+                ? "" : request.getPlanCode().trim().toLowerCase(Locale.ROOT);
+        if (!PLAN_CODE.matcher(planCode).matches()) {
+            throw validation("planCode", "套餐代码格式无效");
+        }
+        PlanRow plan = orderMapper.findActivePlanByCode(planCode);
+        if (plan == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "套餐不存在或已停用");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).withNano(0);
+        String orderNo = "ORD-" + ORDER_TIME.format(now) + "-"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
+        int amount = plan.getPriceCents() == null ? 0 : plan.getPriceCents();
+        orderMapper.insertOrder(orderNo, tenantId, actor.userId(), plan.getId(), amount, "CNY", now);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("orderNo", orderNo);
+        detail.put("planCode", plan.getCode());
+        detail.put("amountCents", amount);
+        auditLogService.record(tenantId, actor.userId(), "subscription.order.created", "subscription_order",
+                orderNo, AuditLogService.RESULT_SUCCESS, detail);
+        return toOrder(requireOrder(tenantId, orderNo));
+    }
+
+    @Transactional
+    public SubscriptionOrder payOrder(AuthUser actor, String orderNo) {
+        long tenantId = requireTenant(actor);
+        SubscriptionOrderRow order = requireOrder(tenantId, orderNo);
+        if ("PAID".equals(order.getStatus())) {
+            return toOrder(order);
+        }
+        if (!"PENDING".equals(order.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "订单状态不允许支付");
+        }
+        OffsetDateTime paidAt = OffsetDateTime.now(ZoneOffset.UTC).withNano(0);
+        int marked = orderMapper.markOrderPaid(tenantId, orderNo, paidAt);
+        if (marked == 0) {
+            SubscriptionOrderRow latest = requireOrder(tenantId, orderNo);
+            if ("PAID".equals(latest.getStatus())) {
+                return toOrder(latest);
+            }
+            throw new ApiException(ErrorCode.CONFLICT, "订单状态不允许支付");
+        }
+        OffsetDateTime endsAt = paidAt.plusMonths(1);
+        int updated = orderMapper.updateTenantSubscription(tenantId, order.getPlanId(), paidAt, endsAt);
+        if (updated == 0) {
+            orderMapper.insertTenantSubscription(tenantId, order.getPlanId(), paidAt, endsAt);
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("orderNo", orderNo);
+        detail.put("planCode", order.getPlanCode());
+        detail.put("amountCents", order.getAmountCents());
+        detail.put("paymentProvider", "DEMO");
+        auditLogService.record(tenantId, actor.userId(), "subscription.order.paid", "subscription_order",
+                orderNo, AuditLogService.RESULT_SUCCESS, detail);
+        return toOrder(requireOrder(tenantId, orderNo));
+    }
+
+    private SubscriptionOrderRow requireOrder(long tenantId, String orderNo) {
+        SubscriptionOrderRow row = orderNo == null || orderNo.isBlank()
+                ? null : orderMapper.findOrder(tenantId, orderNo.trim());
+        if (row == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "订单不存在");
+        }
+        return row;
+    }
+
+    private SubscriptionPlan toPlan(PlanRow row) {
+        return new SubscriptionPlan()
+                .code(row.getCode())
+                .name(row.getName())
+                .priceCents(row.getPriceCents() == null ? 0 : row.getPriceCents())
+                .calcQuotaMonthly(row.getCalcQuota() == null ? 0 : row.getCalcQuota())
+                .features(parseFeatures(row.getFeatures()))
+                .status("ACTIVE".equals(row.getStatus())
+                        ? SubscriptionPlan.StatusEnum.ACTIVE : SubscriptionPlan.StatusEnum.INACTIVE);
+    }
+
+    private static SubscriptionOrder toOrder(SubscriptionOrderRow row) {
+        SubscriptionOrder order = new SubscriptionOrder()
+                .orderNo(row.getOrderNo())
+                .planCode(row.getPlanCode())
+                .planName(row.getPlanName())
+                .amountCents(row.getAmountCents() == null ? 0 : row.getAmountCents())
+                .currency(row.getCurrency() == null ? "CNY" : row.getCurrency())
+                .status(statusOf(row.getStatus()))
+                .paymentProvider(SubscriptionOrder.PaymentProviderEnum.DEMO)
+                .createdAt(row.getCreatedAt());
+        if (row.getPaidAt() != null) {
+            order.paidAt(row.getPaidAt());
+        }
+        return order;
+    }
+
+    private static SubscriptionOrder.StatusEnum statusOf(String status) {
+        if ("PAID".equals(status)) {
+            return SubscriptionOrder.StatusEnum.PAID;
+        }
+        if ("CANCELLED".equals(status)) {
+            return SubscriptionOrder.StatusEnum.CANCELLED;
+        }
+        return SubscriptionOrder.StatusEnum.PENDING;
     }
 
     private static UsageRecord toUsageRecord(UsageRow row) {
