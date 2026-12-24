@@ -32,10 +32,15 @@ import com.aerotally.flightplan.generated.model.Warning;
 import com.aerotally.flightplan.generated.model.WeatherBriefing;
 import com.aerotally.flightplan.generated.model.WeightResult;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -48,6 +53,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class CalculationService {
@@ -56,13 +66,23 @@ public class CalculationService {
     private final AeroInfoClient aeroInfoClient;
     private final AircraftRegistrationMapper registrationMapper;
     private final FlightPlanCalculator calculator = new FlightPlanCalculator();
+    private final Semaphore bulkhead;
+    private final long bulkheadWaitMs;
+    private final ConcurrentHashMap<String, CompletableFuture<PreparedCalculation>> inFlight =
+            new ConcurrentHashMap<>();
 
     public CalculationService(NavdataClient navdataClient,
                               AeroInfoClient aeroInfoClient,
-                              AircraftRegistrationMapper registrationMapper) {
+                              AircraftRegistrationMapper registrationMapper,
+                              @Value("${aerotally.calculation.bulkhead-permits:0}") int bulkheadPermits,
+                              @Value("${aerotally.calculation.bulkhead-wait-ms:0}") long bulkheadWaitMs) {
         this.navdataClient = navdataClient;
         this.aeroInfoClient = aeroInfoClient;
         this.registrationMapper = registrationMapper;
+        int permits = bulkheadPermits > 0
+                ? bulkheadPermits : Math.max(2, Runtime.getRuntime().availableProcessors() * 2);
+        this.bulkhead = new Semaphore(permits, true);
+        this.bulkheadWaitMs = Math.max(0L, bulkheadWaitMs);
     }
 
     public record PreparedCalculation(FlightPlanInput input, CalculationResultView result) {
@@ -165,7 +185,44 @@ public class CalculationService {
     public PreparedCalculation prepare(FlightPlanInput rawInput, long tenantId) {
         FlightPlanInput input = normalizeAndValidateBasicInput(rawInput);
         validateRegistration(input, tenantId);
+        String key = singleFlightKey(input, tenantId);
+        CompletableFuture<PreparedCalculation> mine = new CompletableFuture<>();
+        CompletableFuture<PreparedCalculation> existing = inFlight.putIfAbsent(key, mine);
+        if (existing != null) {
+            return awaitInFlight(existing);
+        }
+        try {
+            boolean acquired;
+            try {
+                acquired = bulkheadWaitMs <= 0
+                        ? bulkhead.tryAcquire()
+                        : bulkhead.tryAcquire(bulkheadWaitMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                acquired = false;
+            }
+            if (!acquired) {
+                throw new ApiException(ErrorCode.CALC_BUSY, "计算服务繁忙，请稍后重试");
+            }
+            try {
+                PreparedCalculation prepared = prepareNormalized(input);
+                mine.complete(prepared);
+                return prepared;
+            } finally {
+                bulkhead.release();
+            }
+        } catch (RuntimeException ex) {
+            mine.completeExceptionally(ex);
+            throw ex;
+        } catch (Error ex) {
+            mine.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            inFlight.remove(key, mine);
+        }
+    }
 
+    private PreparedCalculation prepareNormalized(FlightPlanInput input) {
         RouteMode mode = input.getRouteMode() == FlightPlanInput.RouteModeEnum.GREAT_CIRCLE
                 ? RouteMode.GREAT_CIRCLE : RouteMode.AIRWAY;
         List<String> routeTokens = mode == RouteMode.AIRWAY
@@ -238,6 +295,41 @@ public class CalculationService {
             result.getMeta().setVersion(version);
         }
         return result;
+    }
+
+    private static PreparedCalculation awaitInFlight(CompletableFuture<PreparedCalculation> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("single-flight calculation failed", cause);
+        }
+    }
+
+    private static String singleFlightKey(FlightPlanInput input, long tenantId) {
+        String canonical = tenantId + "|" + input.getOrigin() + "|" + input.getDestination()
+                + "|" + input.getEtdUtc().toInstant() + "|" + input.getRouteMode()
+                + "|" + (input.getRouteText() == null ? "" : input.getRouteText())
+                + "|" + input.getAircraftType() + "|"
+                + (input.getRegistration() == null ? "" : input.getRegistration())
+                + "|" + input.getPayloadKg() + "|" + input.getCostIndex()
+                + "|" + input.getCruiseAltitudeFt() + "|" + input.getFuelPolicyId()
+                + "|" + input.getExtraFuelKg() + "|"
+                + (input.getAlternateIcao() == null ? "" : input.getAlternateIcao())
+                + "|" + (input.getAlternateRadiusNm() == null ? "" : input.getAlternateRadiusNm())
+                + "|" + input.getEtopsMinutes();
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private void validateRegistration(FlightPlanInput input, long tenantId) {
