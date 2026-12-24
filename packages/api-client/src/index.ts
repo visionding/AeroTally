@@ -5,6 +5,8 @@ export * from './generated/roles/roles';
 export * from './generated/team/team';
 export * from './generated/subscription/subscription';
 export * from './generated/workspace/workspace';
+export * from './generated/api-keys/api-keys';
+export * from './generated/webhooks/webhooks';
 export * from './generated/airports/airports';
 export * from './generated/airways/airways';
 export * from './generated/waypoints/waypoints';
