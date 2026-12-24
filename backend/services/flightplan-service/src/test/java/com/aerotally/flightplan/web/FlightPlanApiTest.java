@@ -1,6 +1,7 @@
 package com.aerotally.flightplan.web;
 
 import com.aerotally.common.core.error.ApiException;
+import com.aerotally.common.core.messaging.InMemoryMessagePublisher;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.flightplan.calc.AircraftType;
 import com.aerotally.flightplan.calc.Airport;
@@ -78,6 +79,9 @@ class FlightPlanApiTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private InMemoryMessagePublisher messagePublisher;
+
     @MockBean
     private NavdataClient navdataClient;
 
@@ -89,6 +93,7 @@ class FlightPlanApiTest {
 
     @BeforeEach
     void setUp() {
+        messagePublisher.clear();
         jdbcTemplate.update("DELETE FROM flight_plan_idempotency");
         jdbcTemplate.update("DELETE FROM flight_plan_snapshot");
         jdbcTemplate.update("DELETE FROM flight_plan");
@@ -295,6 +300,14 @@ class FlightPlanApiTest {
 
         mockMvc.perform(get("/api/v1/flight-plans/" + id).with(tenantJwt(2L, 9L, List.of("flightplan:read"))))
                 .andExpect(status().isNotFound());
+
+        var events = messagePublisher.published("at-plan-calculated");
+        assertThat(events).hasSize(1);
+        String payload = String.valueOf(events.get(0).payload());
+        assertThat(payload).contains("\"event\":\"at-plan-calculated\"")
+                .contains("\"tenantId\":\"tn_1\"")
+                .contains("\"planId\":\"" + id + "\"")
+                .contains("\"version\":1");
     }
 
     @Test

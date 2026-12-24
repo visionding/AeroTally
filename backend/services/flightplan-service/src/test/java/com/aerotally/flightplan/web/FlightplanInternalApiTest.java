@@ -49,7 +49,9 @@ class FlightplanInternalApiTest {
 
     @BeforeEach
     void cleanTestPlans() {
-        jdbcTemplate.update("DELETE FROM flight_plan WHERE plan_no LIKE 'FP-STATS-%'");
+        jdbcTemplate.update("DELETE FROM flight_plan_snapshot WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
+        jdbcTemplate.update("DELETE FROM flight_plan_idempotency WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
+        jdbcTemplate.update("DELETE FROM flight_plan WHERE tenant_id = 1");
     }
 
     private static RequestPostProcessor tenantJwt(long tenantId) {

@@ -1,6 +1,8 @@
 package com.aerotally.flightplan.service;
 
 import com.aerotally.common.core.error.ApiException;
+import com.aerotally.common.core.messaging.MessagePublisher;
+import com.aerotally.common.core.messaging.PublishedMessage;
 import com.aerotally.common.core.error.ErrorCode;
 import com.aerotally.common.core.error.FieldIssue;
 import com.aerotally.common.core.id.PublicId;
@@ -47,7 +49,9 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -71,6 +75,7 @@ public class FlightPlanService {
     private final QuotaClient quotaClient;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final MessagePublisher messagePublisher;
     private final OfpRenderer ofpRenderer = new OfpRenderer();
 
     public FlightPlanService(FlightPlanMapper planMapper,
@@ -79,7 +84,8 @@ public class FlightPlanService {
                              CalculationService calculationService,
                              QuotaClient quotaClient,
                              ObjectMapper objectMapper,
-                             TransactionTemplate transactionTemplate) {
+                             TransactionTemplate transactionTemplate,
+                             MessagePublisher messagePublisher) {
         this.planMapper = planMapper;
         this.snapshotMapper = snapshotMapper;
         this.idempotencyMapper = idempotencyMapper;
@@ -87,6 +93,7 @@ public class FlightPlanService {
         this.quotaClient = quotaClient;
         this.objectMapper = objectMapper;
         this.transactionTemplate = transactionTemplate;
+        this.messagePublisher = messagePublisher;
     }
 
     private record Actor(long tenantId, long userId) {
@@ -148,7 +155,7 @@ public class FlightPlanService {
             CalculationService.PreparedCalculation prepared = calculationService.prepare(normalizedInput, actor.tenantId());
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), 1));
-            return transactionTemplate.execute(status -> {
+            FlightPlanDetail calculated = transactionTemplate.execute(status -> {
                 FlightPlanEntity entity = insertPlan(actor, prepared.input(), inputJson, "CALCULATED", 1);
                 insertSnapshot(entity, actor, 1, TRIGGER_CREATE, inputJson, resultJson, prepared.result());
                 FlightPlanDetail detail = toDetail(entity, findSnapshot(entity.getId(), 1));
@@ -158,6 +165,8 @@ public class FlightPlanService {
                 }
                 return detail;
             });
+            publishPlanCalculated(actor.tenantId(), calculated);
+            return calculated;
         } catch (RuntimeException ex) {
             releaseQuotaQuietly(actor.tenantId(), quotaKey, TRIGGER_CREATE, requestHash);
             if (normalizedKey != null) {
@@ -212,7 +221,7 @@ public class FlightPlanService {
             CalculationService.PreparedCalculation prepared = calculationService.prepare(input, actor.tenantId());
             String inputJson = writeJson(prepared.input());
             String resultJson = writeJson(calculationService.withVersion(prepared.result(), nextVersion));
-            return transactionTemplate.execute(status -> {
+            FlightPlanDetail calculated = transactionTemplate.execute(status -> {
                 int promoted = planMapper.promoteCalculated(plan.getId(), actor.tenantId(), nextVersion,
                         previousVersion, Instant.now());
                 if (promoted == 0) {
@@ -228,6 +237,8 @@ public class FlightPlanService {
                 }
                 return detail;
             });
+            publishPlanCalculated(actor.tenantId(), calculated);
+            return calculated;
         } catch (RuntimeException ex) {
             releaseQuotaQuietly(actor.tenantId(), quotaKey, TRIGGER_RECALCULATE, requestHash);
             if (normalizedKey != null) {
@@ -458,6 +469,35 @@ public class FlightPlanService {
             throw new ApiException(ErrorCode.CONFLICT, "幂等键已被使用且请求内容不一致");
         }
         return readJson(existing.responseJson(), FlightPlanDetail.class);
+    }
+
+    private void publishPlanCalculated(long tenantId, FlightPlanDetail detail) {
+        if (detail == null || detail.getInput() == null || detail.getResult() == null) {
+            return;
+        }
+        try {
+            String eventId = UUID.randomUUID().toString();
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("planId", detail.getId());
+            data.put("planNo", detail.getPlanNo());
+            data.put("version", detail.getVersion());
+            data.put("status", detail.getStatus() == null ? null : detail.getStatus().getValue());
+            data.put("origin", detail.getInput().getOrigin());
+            data.put("destination", detail.getInput().getDestination());
+            data.put("aircraftType", detail.getInput().getAircraftType());
+            data.put("calculatedAt", detail.getResult().getMeta().getCalculatedAt() == null
+                    ? null : detail.getResult().getMeta().getCalculatedAt().toString());
+            data.put("navdataCycle", detail.getResult().getMeta().getNavdataCycle());
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("eventId", eventId);
+            envelope.put("event", "at-plan-calculated");
+            envelope.put("occurredAt", Instant.now().toString());
+            envelope.put("tenantId", PublicId.encode("tn", tenantId));
+            envelope.put("data", data);
+            messagePublisher.publish(PublishedMessage.of("at-plan-calculated", eventId, writeJson(envelope)));
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish at-plan-calculated event for plan {}: {}", detail.getId(), ex.getMessage());
+        }
     }
 
     private void releaseQuotaQuietly(long tenantId, String quotaKey, String operation, String requestHash) {
