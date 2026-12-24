@@ -308,6 +308,50 @@ flowchart LR
 - **边界**：明确标注 DEMO，不接入任何真实支付渠道/回调/退款；`subscription:manage` 仅授予 `TENANT_ADMIN`。
 - **演示数据**：`db/demo-migration*/V1_2__seed_billing.sql` 补齐 pro 价格（29900 分）并新增 enterprise 套餐（10000 配额、99900 分），同时 seed 权限 `subscription:manage` 给 `TENANT_ADMIN`。
 
+### 4.9 管理后台 IAM 核心（M4）
+
+- **迁移**：`V9__admin_console.sql`（PG 与 H2 同步）给 `subscription_plan` 增加 `description`，给 `tenant_subscription` 增加 `quota_override`。有效配额统一为 `COALESCE(ts.quota_override, p.calc_quota)`：`QuotaMapper` 的查询与扣减条件、`SubscriptionMapper.findSubscription` 均按此计算；演示支付切换套餐时 `SubscriptionOrderMapper.updateTenantSubscription` 清空 `quota_override`。
+- **租户管理**（`AdminTenantService` / `AdminController`，`tenant:manage`）：
+  - `GET /api/v1/tenants` 支持 `q`（名称/代码忽略大小写模糊）、`status`（ALL/ACTIVE/SUSPENDED）、`planCode` 与分页；`GET /api/v1/tenants/{id}` 返回套餐、有效配额、用量、成员数与周期。
+  - `POST /api/v1/tenants` 在单事务内插入租户、`tenant_subscription`（初始套餐）、首个租户管理员账号（`is_platform_admin=false`）与 `TENANT_ADMIN` 成员关系，返回一次性 `initialPassword`（仅存 BCrypt 哈希，不写审计/日志）；记审计 `tenant.created`；代码或邮箱冲突返回 409。
+  - `PATCH /api/v1/tenants/{id}` 改名/启停；暂停租户时吊销该租户全部 refresh token（`RefreshTokenMapper.revokeByTenant`），记审计 `tenant.updated`。
+  - `PUT /api/v1/tenants/{id}/subscription` 切换 ACTIVE 套餐、设置 `quotaOverride`（空值清除覆盖）、`endsAt`（省略保持原值），无订阅记录时插入，记审计 `tenant.subscription.updated`。
+  - `GET /api/v1/tenants/{id}/members` 返回成员只读列表（`tm_`/`usr_` 公共标识）。
+- **平台用户**（`PlatformAdminService` / `AdminController`，`tenant:manage`）：`GET /api/v1/users` 过滤 `is_platform_admin = TRUE`；`POST` 创建平台管理员并返回一次性初始密码；`PATCH` 改名/启停，禁止禁用当前登录账号（409），禁用时 `token_version + 1` 并吊销该用户 refresh token（`RefreshTokenMapper.revokeByUser`）；审计 `platform_user.created` / `platform_user.updated`。
+- **套餐与订阅**（`SubscriptionService` / `PlatformAdminService` / `SubscriptionController`）：`GET /api/v1/subscription-plans` 对 `tenant:manage` 平台管理员返回全部套餐（含 INACTIVE），对 SaaS 租户仅返回 ACTIVE；`SubscriptionPlan` 增加 `id`（`pl_` 公共标识）与 `description`。`POST/PATCH /api/v1/subscription-plans` 通过 `NamedParameterJdbcTemplate` 写 `features`（PG 使用 `CAST(:features AS jsonb)`，H2 直接写字符串），校验代码/名称/价格/配额/状态并记 `subscription_plan.created` / `subscription_plan.updated`；`SubscriptionPlanMapper` 查询声明 `flushCache=TRUE`，避免同一 MyBatis 会话在 JDBC 写入后读到旧缓存。`GET /api/v1/subscriptions` 支持 `tenantId`/`status` 筛选与分页。
+- **测试**：`IamAdminApiTest`（8 个集成测试）覆盖租户筛选/创建/启停与 token 吊销、订阅配额覆盖与周期保留、成员列表、平台用户 CRUD/自禁用保护、套餐 CRUD 与 SaaS/Admin 列表差异、订阅记录筛选及权限拒绝；`IamBillingApiTest`、`H2MigrationTest` 保持一致。
+
+### 4.10 运行监控与仪表盘 BFF（M4）
+
+- **契约**：`contracts/openapi/iam.yaml` 增加 `monitor` tag 与 6 个接口（`/api/v1/admin/dashboard/summary`、`/api/v1/monitor/overview|services|jobs|calc-tasks|api-usage`），统一要求 `monitor:read`；`flightplan.yaml`、`aero-info.yaml`、`navdata.yaml` 分别增加 `/internal/v1/ops/calc-stats`、`/internal/v1/ops/sync-runs`、`/internal/v1/ops/cycle`。
+- **flightplan 计算可观测性**：
+  - 迁移 `V3__calc_ops_metrics.sql`（PG/H2 同步）给 `flight_plan_snapshot` 增加 `duration_ms`，并新建 `calc_failure`（`tenant_id`、`plan_id`、`plan_no`、`error_code`、`message`、`trace_id`、`occurred_at`）。
+  - `FlightPlanService.prepareMeasured` 在预览/创建/重算的准备阶段计时，并将抛出的 `RuntimeException` 记入 `calc_failure`（`ApiException` 取错误码，`RestClientException` 记 `SERVICE_UNAVAILABLE`，其余 `INTERNAL_ERROR`；消息截断 500 字符；写失败只告警不影响主流程）。快照插入时记录 `duration_ms`。
+  - `OpsCalcStatsService` 按 from/to（缺省近 24h、最大 366 天、from < to）统计成功数（快照）、失败数与失败率（4 位小数）、最近 20 条失败；P95 用最近秩法（`ceil(0.95*n)-1`）从 `duration_ms` 计算；`planId` 对外用 `fp_` 公共标识。
+- **aero-info 同步记录**：`SyncRunTracker` 为 `@Component`，有界内存保存最近 100 条（`sr_N`），记录气象 `metar`/`taf` 与 NOTAM 拉取成功/失败、耗时、拉取数与最近成功时间；`upserted` 固定为 0（当前为查询缓存型供应，未做持久化写入）。`GET /internal/v1/ops/sync-runs?limit=` 返回最近记录。**进程重启后记录清空，P1 改为持久化 `sync_run` 表。**
+- **navdata 周期统计**：`NavdataOpsService` 读取当前 ACTIVE `navdata_cycle`（按 `effective_from DESC` 取第一条）并用各参考数据 mapper 统计机场/跑道/航路点/航路/机型/燃油政策数量；无生效周期时仅返回 `generatedAt` 与计数。
+- **iam 聚合**：
+  - `MonitorProperties`（前缀 `aerotally.monitor`）配置上游超时（默认 500ms）与健康探针目标列表（gateway/iam/navdata/aero-info/flightplan）；`IamClientConfig` 构造带 Bearer 与 `X-Trace-Id` 透传、短超时的 `RestClient`。
+  - `MonitorOpsClient` 调用三个内部 ops 接口，捕获 `RestClientException` 返回不可用标记；`ServiceHealthClient` 用 `HttpClient` 探测 `<baseUrl>/actuator/health`（2xx=UP、5xx=DOWN、其他=DEGRADED、异常=DOWN 并带异常简单类名）。
+  - `MonitorService` 提供 dashboard/overview/services/jobs/calcTasks/apiUsage：租户与用户指标来自 IAM 本库（活跃用户为启用账号的活跃租户成员去重数；本月用量为 ACTIVE 订阅 `used_calc_count` 与有效配额 `COALESCE(quota_override, calc_quota)` 之和）；最近审计取 `AuditLogService.recentEntries(5)`。
+  - 降级：dashboard 对 CALC_STATS / SYNC_RUNS / AIRAC 分别标记，overview 对 CALC_STATS / AIRAC 标记，jobs/calc-tasks 返回 `degraded` 布尔；不因单个上游失败返回 500。
+  - **API 用量**：`groupBy=TENANT|DAY`，from/to 缺省近 7 天、最大 366 天；P0 以 `audit_log` 记录数近似调用量（TENANT 分组按租户名汇总并 limit 100，平台事件 key=`system`；DAY 分组使用 H2 兼容的 `usage_day` 别名），非真实请求级计量。
+- **Admin 前端**：`DashboardPage` 接入 `GET /api/v1/admin/dashboard/summary`；新增 `/monitor` 页面与导航项（`monitor:read`），展示概览 KPI、服务健康、AIRAC 周期与计数、同步任务、计算任务筛选与失败列表、API 用量筛选，以及降级提示；MSW 提供对应 mock。
+- **测试**：`IamMonitorApiTest`（6 个集成测试）覆盖仪表盘聚合与 KPI、降级区块、401/403 与 `monitor:read` 权限、overview/services/jobs/calc-tasks/api-usage（含参数校验）、jobs/calc-tasks 降级；`FlightplanInternalApiTest` 覆盖快照/失败/P95 聚合与 traceId；`NavdataApiTest` 覆盖 ops cycle 鉴权与计数；`AeroInfoApiTest` 覆盖 sync-runs 鉴权与气象/NOTAM 拉取记录。
+
+### 4.11 航空基础数据管理与 AIRAC 导入发布（M4）
+
+- **契约**：`contracts/openapi/navdata.yaml` 新增 `airac` tag 与 10 个操作：机场/航路/航路点 CRUD（`POST /api/v1/airports`、`PUT /api/v1/airports/{icao}`、`POST /api/v1/airways`、`PUT /api/v1/airways/{id}`、`POST /api/v1/waypoints`、`PUT /api/v1/waypoints/{ident}`）及 `GET /api/v1/airac/cycles`、`POST /api/v1/airac/imports`、`GET /api/v1/airac/imports/{id}`、`POST /api/v1/airac/cycles/{id}/publish`；新增 `AirportUpsertRequest`、`WaypointUpsertRequest`、`WaypointResult`、`AirwayUpsertRequest`、`AiracCycleSummary/List/ListResult/Result`、`AiracImportError/Job/Result` 等 schema。公共 ID 使用 `cy_{id}`、`imp_{id}`、`aw_{id}`。
+- **迁移**：`V2__navdata_admin.sql`（PG 与 H2 同步）给 `navdata_cycle` 增加 `airport_count`/`airway_count`/`waypoint_count`（默认 0，回填当前 ACTIVE 周期）；新建 `airac_import_job`（`airac_code`、`effective_from/to`、`status`、`processed`、`failed`、`errors` JSON、`payload` 暂存内容、`created_at`）及 `(airac_code, created_at)` 索引。
+- **IAM 权限**：`V10__platform_admin_navdata_read.sql`（PG/H2 同步）为 `PLATFORM_ADMIN` 补齐 `navdata:read`（幂等 `NOT EXISTS`），使平台管理员在具备 `navdata:write` 的同时可调用只读列表/详情接口；`H2MigrationTest` 校验迁移数与授权。
+- **参考数据 CRUD**（`NavdataAdminService`）：全局表无 `tenant_id`，写接口 `@PreAuthorize("hasAuthority('navdata:write')")`。机场校验 ICAO/IATA/名称/城市/国家/坐标/标高/时区及跑道（编号格式与唯一性、长度 500–6000m、航向 0–360、最多 20 条），冲突 409；更新用 `LambdaUpdateWrapper` 清空可空列并全量替换跑道，状态置 ACTIVE。航路点校验标识 `^[A-Z0-9]{1,5}$` 与坐标，region 可清空。航路校验代号/高度上下限（lower ≤ upper）/航段（1–500 条、seq 唯一、距离 > 0），更新全量替换航段。写操作后通过 `NavdataQueryService` 返回标准详情结果。
+- **AIRAC 导入**（`AiracService.importFile`，`@Transactional`）：校验 `airacCode` 4 位数字、effectiveFrom < effectiveTo、文件非空且 ≤20MB、仅 `.json`；已发布（非 DRAFT）周期同代码返回 409。`ObjectMapper.readTree` 解析顶层 `airports`/`waypoints`/`airways` 数组，复用 CRUD 规则逐条校验并收集最多 20 条 `{row, field, message}` 错误（row 为分节内 1 基序号，field 形如 `airports[1].icao`）；`processed` 为总条目数，`failed` 为无效条目数；空文件或无可识别数组记录 1 条文件级错误。全部通过时把规范化 `StoredPayload` 序列化写入 `airac_import_job.payload`，并创建或更新 DRAFT 周期（仅更新该周期计数，不改参考数据表）；失败时仅记录 FAILED 任务。返回同步导入任务；`GET /api/v1/airac/imports/{id}` 读取任务与错误。
+- **AIRAC 发布**（`AiracService.publish`，`@Transactional`）：校验 `cy_` 存在（404）且为 DRAFT、存在该 `airacCode` 最近一条 COMPLETED 且带 payload 的导入任务（否则 409）；反序列化后 upsert 机场并全量替换跑道、upsert 航路点、按代号 upsert 航路并全量替换航段；将其他 ACTIVE 周期置 EXPIRED，目标周期置 ACTIVE、写入 `published_at` 与当前全局机场/航路/航路点数量，返回周期摘要。
+- **控制器与异常映射**：`AirportController`/`AirwayController`/`WaypointController` 实现新增写操作；`AiracController` 实现 `AiracApi`，读写权限分别要求 `navdata:read` / `navdata:write`。`GlobalExceptionHandler` 将缺失 multipart part、参数类型不匹配映射为 400，`MaxUploadSizeExceededException` 映射为 400「上传文件过大」；`application.yml` 设置 multipart 上限 20MB/22MB。
+- **Admin 前端**：新增 `/navdata` 页面（`NavdataPage.tsx`）与导航项（`navdata:read` 或 `navdata:write` 可见），Tabs 为机场（含跑道编辑）、航路（含航段编辑）、航路点、AIRAC 周期与导入（JSON 模板下载、导入错误明细、DRAFT 发布二次确认）；写入按钮按 `navdata:write` 控制；发布/导入后刷新全部 navdata 查询。
+- **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加可变演示状态与 10 个新接口 mock，校验权限/字段/冲突并模拟 DRAFT 暂存与发布切换；`fixtures/auth/demo-accounts.json` 与平台管理员角色 mock 补齐 `navdata:read`。`packages/api-client/src/index.ts` 导出生成的 `airac` 客户端。
+- **测试**：`NavdataAdminApiTest`（8 个集成测试）覆盖机场/航路点/航路创建、更新、校验与冲突、未认证/只读权限 403、AIRAC 导入校验失败不生成 DRAFT、导入成功→发布切换 ACTIVE 与暂存数据生效、非法参数/文件/超限拒绝；`NavdataMigrationTest` 更新迁移数与 ACTIVE 周期计数回填；`NavdataApiTest` 保持只读接口与 ops 覆盖。
+
 ---
 
 ## 5. 高并发计划计算

@@ -64,7 +64,7 @@
 | `team:manage` | — | ✓ | — | — |
 | `subscription:read` | — | ✓ | — | — |
 | `subscription:manage` | — | ✓ | — | — |
-| `navdata:read` | — | ✓ | ✓ | ✓ |
+| `navdata:read` | ✓ | ✓ | ✓ | ✓ |
 | `navdata:write` | ✓ | — | — | — |
 | `tenant:manage` | ✓ | — | — | — |
 | `audit:read` | ✓ | — | — | — |
@@ -308,11 +308,13 @@
 
 ### 4.2 运营概览 `/dashboard`
 
-- **KPI 卡**：租户总数/活跃数、活跃用户数、本月计算量、计算失败率（或近 24h）。
-- **服务健康**：各服务状态（UP/DOWN/DEGRADED + 最近检查/延迟）。
-- **最近同步任务**：dataset/provider/status/lastSuccessAt/计数（来自 `sync_run`）。
-- **最近审计**（5 条）：时间、租户、操作人、动作。
-- **快捷入口**：新建租户、租户列表、运行监控、审计日志。
+- **KPI 卡**：租户总数/活跃数、活跃用户数、本月计算用量（used/quota 与配额利用率）、近 24h 成功/失败数与失败率、P95 耗时。
+- **服务健康**：5 个服务（gateway/iam/navdata/aero-info/flightplan）状态（UP/DOWN/DEGRADED + 延迟/详情），来自 Actuator 健康探针。
+- **当前 AIRAC 周期**：生效周期的 AIRAC 代码、状态、生效时间与机场/跑道/航路点/航路/机型/燃油政策数量（来自 navdata）。
+- **最近同步任务**：dataset/provider/status/拉取与失败计数/耗时/开始时间；aero-info 以最近同步记录提供（P0 为进程内近期记录，重启后清空）。
+- **最近审计**（5 条）：时间、动作、租户、操作人、结果。
+- **快捷入口**：运行监控、租户管理、套餐与订阅、平台用户、审计日志（按权限展示）。
+- **降级提示**：计算统计、同步任务或 AIRAC 周期依赖不可用时展示 warning banner 并标记降级区块，页面不整体失败。
 - **接口**：`GET /api/v1/admin/dashboard/summary`。
 - **权限**：`monitor:read`；手动刷新 P0，自动刷新 30s 可关闭（P1）。
 
@@ -327,42 +329,41 @@
 
 **详情 `/tenants/:id`**
 
-- **Tabs**：基本信息 / 订阅与额度 / 功能开关 / 成员 / 审计。
-  - 基本信息：code、name、status、createdAt；可改名。
-  - 订阅与额度：planName、周期、`calcUsed/calcQuota`；调整弹窗：切换套餐 + 可选 `quotaOverride`（整型覆盖）+ 周期结束时间 → `PUT /api/v1/tenants/{id}/subscription`。
-  - 功能开关：展示套餐 features（只读，切换套餐后更新）；P1 支持租户覆盖。
-  - 成员：租户成员只读列表（email/displayName/roleCode/status）→ `GET /api/v1/tenants/{id}/members`。
-  - 审计：该租户最近审计（复用 `POST /api/v1/audit-logs/search`，带 tenantId）。
+- **页面结构**：顶部返回、状态标签与操作（编辑名称、调整订阅、暂停/恢复）；租户与套餐卡片（code、name、status、当前套餐、`calcUsed/calcQuota`、自定义配额标记、周期、成员数、createdAt）；套餐权益卡片（当前套餐描述与 features 只读展示）；租户成员表（displayName、email、roleName、status、joinedAt）。
+- **调整订阅弹窗**：`planCode`（仅 ACTIVE 套餐）+ 可选 `quotaOverride`（非负整数；留空清除覆盖，使用套餐默认配额）+ 可选 `endsAt`（ISO 8601 UTC；留空保持原值）→ `PUT /api/v1/tenants/{id}/subscription`。
+- **成员**：租户成员只读列表 → `GET /api/v1/tenants/{id}/members`。
+- **审计**：平台侧租户/订阅变更写入审计（`tenant.created`、`tenant.updated`、`tenant.subscription.updated`），可在审计日志页按 tenantId 筛选。
 - **接口**：`GET/POST /api/v1/tenants`、`GET/PATCH /api/v1/tenants/{id}`、`PUT /api/v1/tenants/{id}/subscription`、`GET /api/v1/tenants/{id}/members`。
 - **权限**：`tenant:manage`。
 
 ### 4.4 套餐与订阅 `/subscription-plans`
 
-- **套餐表**：code、name、价格（`priceCents` 换算显示元/月）、`calcQuotaMonthly`、features 摘要、status、操作。
-- **新建/编辑弹窗**：`code`、`name`、`description`、`priceCents`（≥0 整数）、`calcQuotaMonthly`（≥1）、`features`（布尔项：`batchCalc`、`apiAccess`、`customFuelPolicy`；P0 可为空）、`status`（ACTIVE/INACTIVE）。
-- **订阅记录区**：tenant、planCode、status、周期 start/end、used/quota、创建时间；筛选租户/状态、分页。
+- **套餐表**：code、name、描述、价格（`priceCents` 换算显示元/月）、`calcQuotaMonthly`、features 摘要、status、操作（编辑）。
+- **新建/编辑弹窗**：`code`（创建后不可改）、`name`、`description`、`priceCents`（≥0 整数）、`calcQuotaMonthly`（≥1）、`features`（布尔项：`fleet`、`baselineData`、`apiKeys`、`webhooks`、`auditLog`、`prioritySupport`）、`status`（ACTIVE/INACTIVE）。停用套餐不会影响已订阅租户当前周期，但新租户/调整订阅不可选择。
+- **订阅记录区**：tenantId/tenantCode/tenantName、planCode/planName、status（ACTIVE/EXPIRED）、`calcUsed/calcQuotaMonthly`、startsAt/endsAt；支持按租户标识/状态筛选与分页。
 - **接口**：`GET/POST/PATCH /api/v1/subscription-plans`、`GET /api/v1/subscriptions`。
 - **权限**：`tenant:manage`。
 
 ### 4.5 平台用户与角色 `/users`
 
-- **平台用户表**：email、displayName、roles、status、创建时间、操作（启停）；新建弹窗（email、displayName）→ 返回 `initialPassword` 一次性展示；重置密码 P1。
-- **角色权限查看**：展示 `GET /api/v1/roles`（`scope=platform`）及权限码清单（只读）；角色编辑 P1。
-- **接口**：`GET /api/v1/users`（`scope=platform`）、`POST /api/v1/users`、`PATCH /api/v1/users/{id}`、`GET /api/v1/roles`。
+- **平台用户表**：displayName（当前账号标记）、email、roles、status、createdAt、操作（编辑姓名/启停）；新建弹窗（email、displayName）→ 返回 `initialPassword` 一次性展示；当前登录账号禁止禁用（409 `CONFLICT`）；禁用后撤销该用户 refresh token 并使旧会话失效；重置密码 P1。
+- **角色权限查看**：平台用户固定授予 `PLATFORM_ADMIN` 角色；`GET /api/v1/roles`（`scope=platform`）与角色编辑为 P1。
+- **接口**：`GET /api/v1/users`、`POST /api/v1/users`、`PATCH /api/v1/users/{id}`。
 - **权限**：`tenant:manage`（平台管理员）。
 
 ### 4.6 航空基础数据管理 `/navdata`
 
-- **Tabs**：机场（含跑道）、航路、航路点、AIRAC 周期与导入。
-- **机场**：列表（同 SaaS）+ 新建/编辑表单：`icaoCode`（4 大写字母）、`iataCode`（可选 3 字母）、`name`、`city`、`country`、`latitude`（-90..90）、`longitude`（-180..180）、`elevationFt`（-1000..20000）、`timezone`（可选）、`runways[]`（designator、lengthM 500–6000、headingDeg 0–360、surface、ils）。保存时 runways 全量替换。
-- **航路**：列表 + 编辑表单（designator、type、lowerFt、upperFt、segments[]：seq、fromIdent、toIdent、distanceNm、routeType）。
-- **航路点**：列表 + 新增/编辑（ident、type、latitude、longitude）。
+- **Tabs**：机场（含跑道）、航路、航路点、AIRAC 周期与导入。平台管理员同时拥有 `navdata:read` 与 `navdata:write`（`iam-service` V10 迁移补齐）。
+- **机场**：列表（同 SaaS）+ 新建/编辑表单：`icao`（4 大写字母）、`iata`（可选 3 字母）、`name`、`city`、`country`、`lat`（-90..90）、`lon`（-180..180）、`elevationFt`（-1000..20000）、`tz`（可选，IANA 时区）、`runways[]`（designator、lengthM 500–6000、headingDeg 0–360、surface、ils）。保存时 runways 全量替换。
+- **航路**：列表 + 编辑表单（designator、type、lowerFt、upperFt、segments[]：seq、fromIdent、toIdent、distanceNm、routeType）。保存时 segments 全量替换。
+- **航路点**：列表 + 新增/编辑（ident、type、lat、lon、region）。
 - **AIRAC**：
   - 周期表：`airacCode`（如 2601）、effectiveFrom/To、status（DRAFT/ACTIVE/EXPIRED）、publishedAt、数据量统计（机场/航路/航路点）。
-  - 导入：下载模板（CSV/JSON）→ 上传（`POST /api/v1/airac/imports` multipart：file、airacCode、effectiveFrom、effectiveTo）→ 返回 `{importJobId}` → 轮询 `GET /api/v1/airac/imports/{id}`（status、processed、failed、errors[] 前 20 条）→ 成功生成/更新 DRAFT 周期。
-  - 发布：`POST /api/v1/airac/cycles/{id}/publish`（二次确认；校验不通过禁用；发布后旧 ACTIVE → EXPIRED，新周期 → ACTIVE，并触发服务缓存刷新）。
+  - 导入（P0 仅支持 JSON 样例，≤20MB；CSV/ZIP 为 P1）：下载 JSON 模板 → 上传（`POST /api/v1/airac/imports` multipart：file、airacCode、effectiveFrom、effectiveTo）。服务端**同步**解析校验并返回导入任务 `{id, airacCode, status, processed, failed, errors[]（前 20 条）, createdAt}`；校验通过时生成/更新 DRAFT 周期并暂存数据（不修改机场/航路/航路点表），校验失败时记录 FAILED 任务且不生成 DRAFT 周期。`GET /api/v1/airac/imports/{id}` 可查询导入任务结果。
+  - JSON 顶层为对象，可包含 `airports`、`waypoints`、`airways` 数组（至少一项非空），字段与上面 CRUD 请求一致（如 `airports[].icao/name/city/country/lat/lon/elevationFt/runways[]`、`waypoints[].ident/lat/lon`、`airways[].designator/segments[]`）。
+  - 发布：`POST /api/v1/airac/cycles/{id}/publish`（二次确认；仅 DRAFT 周期可发布，后端校验存在校验通过的暂存数据；单事务内 upsert 机场/航路点/航路并替换跑道/航段、旧 ACTIVE → EXPIRED、新周期 → ACTIVE 并记录全局计数与 publishedAt）。
 - **接口**：`GET/POST/PUT /api/v1/airports`、`GET/POST/PUT /api/v1/airways`、`GET/POST/PUT /api/v1/waypoints`、`GET /api/v1/airac/cycles`、`POST /api/v1/airac/imports`、`GET /api/v1/airac/imports/{id}`、`POST /api/v1/airac/cycles/{id}/publish`。
-- **权限**：`navdata:write`（只读接口 `navdata:read`）。
+- **权限**：页面与写入 `navdata:write`；只读接口 `navdata:read`。
 
 ### 4.7 机型与燃油模板 `/templates`
 
@@ -375,12 +376,13 @@
 
 ### 4.8 运行监控 `/monitor`
 
-- **服务健康**：5 个服务名、状态、最近心跳/延迟（`GET /api/v1/monitor/services`）。
-- **概览指标**（`GET /api/v1/monitor/overview`）：近 24h/本月计算量、失败率、P95 耗时、在用租户等。
-- **同步任务**（`GET /api/v1/monitor/jobs`）：dataset、provider、status、lastSuccessAt、耗时、fetched/upserted/failed。
-- **计算任务**（`GET /api/v1/monitor/calc-tasks`）：队列/运行/成功/失败统计 + 失败列表（planNo、错误码、时间）。
-- **API 用量**（`GET /api/v1/monitor/api-usage`）：按租户/日汇总表（from/to/groupBy）。
-- **交互**：手动刷新 P0；自动刷新 30s 可关闭（P1）；时间范围筛选；失败行可点开错误详情（traceId）。
+- **概览指标**（`GET /api/v1/monitor/overview`）：近 24h 与本月计算成功/失败数、失败率、P95 耗时；本月计算用量与配额利用率、活跃租户/用户；降级区块 banner。
+- **服务健康**：5 个服务名、状态（UP/DEGRADED/DOWN）、延迟、检查时间与详情；`GET /api/v1/monitor/services` 可用于单独刷新/排查。
+- **当前 AIRAC 周期**：生效周期元数据与机场/跑道/航路点/航路/机型/燃油政策数量。
+- **同步任务**（`GET /api/v1/monitor/jobs`）：dataset、provider、status、lastSuccessAt、耗时、拉取/失败计数；aero-info 不可用时展示降级提示。
+- **计算任务**（`GET /api/v1/monitor/calc-tasks`）：支持 from/to（ISO 8601 UTC，缺省近 24h）筛选；展示排队/运行/成功/失败统计、失败率、P95 耗时与最近失败列表（错误码、错误信息、planNo/planId、发生时间、traceId）；flightplan 不可用时降级为空。
+- **API 用量**（`GET /api/v1/monitor/api-usage`）：支持 from/to（缺省近 7 天）与 `groupBy=TENANT|DAY` 筛选，展示合计与按租户/按日汇总表。**P0 以审计事件（`audit_log`）近似统计 API 调用量，不代表全部请求流量；请求级计数/网关指标接入为 P1。**
+- **交互**：手动刷新 P0；自动刷新 30s 可关闭（P1，未实现）；时间范围筛选；失败列表行内展示错误信息与 traceId。
 - **权限**：`monitor:read`。
 
 ### 4.9 审计日志 `/audit`
@@ -432,7 +434,7 @@ stateDiagram-v2
 
 ### 5.4 AIRAC 导入与发布
 
-管理后台上传文件 → `POST /api/v1/airac/imports` → 返回 `importJobId` → 轮询导入进度 → 校验成功生成 DRAFT 周期 → 发布（`publish`）→ 旧 ACTIVE 变 EXPIRED，新周期 ACTIVE → 各服务按新 `navdataCycleId` 刷新 Caffeine 快照（计算引擎后续按生效周期取数）。
+管理后台上传 JSON 文件 → `POST /api/v1/airac/imports`（multipart：file、airacCode、effectiveFrom、effectiveTo）→ 服务端同步解析校验并返回导入任务（`status=COMPLETED|FAILED`、`processed`、`failed`、`errors[]` 前 20 条）→ 校验通过时生成/更新 DRAFT 周期并暂存数据；发布（`POST /api/v1/airac/cycles/{id}/publish`）时单事务应用暂存数据（upsert 机场/航路点/航路，全量替换跑道/航段），旧 ACTIVE 变 EXPIRED，新周期 ACTIVE → 各服务按新 `navdataCycleId` 刷新 Caffeine 快照（计算引擎后续按生效周期取数）。P0 仅支持 JSON 样例；CSV/ZIP 与异步大文件导入为 P1。
 
 ### 5.5 飞行计划状态机
 
@@ -474,7 +476,7 @@ stateDiagram-v2
 | `GET /api/v1/me` | 已登录 | 全局 | 用户、租户、角色、权限、功能开关 |
 | `GET /api/v1/workspace/summary` | 已登录 | SaaS 工作台 | 最近计划、用量、计数、通知 |
 | `GET /api/v1/roles` | 已登录 | 团队/用户页 | 角色与权限列表（可选 `scope`） |
-| `GET /api/v1/users` | `tenant:manage` | Admin 平台用户 | `scope=platform` 平台用户列表 |
+| `GET /api/v1/users` | `tenant:manage` | Admin 平台用户 | 平台用户分页（`q`/`status`） |
 | `POST /api/v1/users` | `tenant:manage` | Admin 平台用户 | 新建平台管理员，返回 `initialPassword` |
 | `PATCH /api/v1/users/{id}` | `tenant:manage` | Admin 平台用户 | 启停 / 改名 |
 | `GET /api/v1/team/members` | `team:read` | SaaS 团队 | 成员列表 |
@@ -482,7 +484,7 @@ stateDiagram-v2
 | `PATCH /api/v1/team/members/{id}` | `team:manage` | SaaS 团队 | 改角色 / 启停（保留至少一名 TENANT_ADMIN） |
 | `GET /api/v1/subscription` | `subscription:read` | SaaS 订阅 | 当前套餐、额度、周期、features |
 | `GET /api/v1/subscription/usage` | `subscription:read` | SaaS 订阅 | 用量明细（from/to/page/size） |
-| `GET /api/v1/subscription-plans` | `subscription:read` 或 `tenant:manage` | SaaS 订阅 / Admin 套餐 | 套餐列表（SaaS 目录仅返回 ACTIVE） |
+| `GET /api/v1/subscription-plans` | `subscription:read` 或 `tenant:manage` | SaaS 订阅 / Admin 套餐 | 套餐列表（SaaS 目录仅返回 ACTIVE；平台管理员返回全部） |
 | `GET /api/v1/subscription/orders` | `subscription:read` | SaaS 订阅 | 当前租户最近 20 条订阅订单 |
 | `POST /api/v1/subscription/orders` | `subscription:manage` | SaaS 订阅 | 创建演示订单（PENDING，DEMO，金额取套餐价） |
 | `POST /api/v1/subscription/orders/{orderNo}/pay` | `subscription:manage` | SaaS 订阅 | 演示支付：幂等标记 PAID 并切换租户订阅 |
@@ -500,7 +502,7 @@ stateDiagram-v2
 | `GET /api/v1/monitor/services` | `monitor:read` | Admin 监控 | 服务健康列表 |
 | `GET /api/v1/monitor/jobs` | `monitor:read` | Admin 监控 | 同步/定时任务记录 |
 | `GET /api/v1/monitor/calc-tasks` | `monitor:read` | Admin 监控 | 计算任务统计/失败列表 |
-| `GET /api/v1/monitor/api-usage` | `monitor:read` | Admin 监控 | API 用量（租户/日） |
+| `GET /api/v1/monitor/api-usage` | `monitor:read` | Admin 监控 | API 用量（租户/日；P0 以审计事件近似统计） |
 | `POST /api/v1/audit-logs/search` | `audit:read` | Admin 审计 | 审计/登录日志检索（多条件 + 分页） |
 | `GET /api/v1/audit-logs/{id}` | `audit:read` | Admin 审计 | 单条详情 |
 | `GET /api/v1/settings` | `setting:manage` | Admin 配置（P1） | 读取系统参数/字典 |
@@ -525,9 +527,9 @@ stateDiagram-v2
 | `POST /api/v1/waypoints` | `navdata:write` | Admin 航路点 | 新建 |
 | `PUT /api/v1/waypoints/{id}` | `navdata:write` | Admin 航路点 | 更新 |
 | `GET /api/v1/airac/cycles` | `navdata:read` | Admin AIRAC | 周期列表与状态 |
-| `POST /api/v1/airac/imports` | `navdata:write` | Admin AIRAC | 上传文件（multipart），返回 importJobId |
-| `GET /api/v1/airac/imports/{id}` | `navdata:write` | Admin AIRAC | 导入进度/错误 |
-| `POST /api/v1/airac/cycles/{id}/publish` | `navdata:write` | Admin AIRAC | 发布周期为 ACTIVE |
+| `POST /api/v1/airac/imports` | `navdata:write` | Admin AIRAC | 上传 JSON 样例（multipart），同步校验并返回导入任务（P0 仅 JSON） |
+| `GET /api/v1/airac/imports/{id}` | `navdata:write` | Admin AIRAC | 查询导入任务状态与错误 |
+| `POST /api/v1/airac/cycles/{id}/publish` | `navdata:write` | Admin AIRAC | 应用暂存数据并发布为 ACTIVE（旧 ACTIVE → EXPIRED） |
 | `GET /api/v1/aircraft-types` | `navdata:read` | SaaS 机队/向导、Admin 模板 | 机型模板列表 |
 | `POST /api/v1/aircraft-types` | `navdata:write` | Admin 模板 | 新建机型 |
 | `PUT /api/v1/aircraft-types/{id}` | `navdata:write` | Admin 模板 | 编辑机型/性能参数 |
@@ -592,9 +594,9 @@ stateDiagram-v2
 | `POST /internal/v1/aero-briefing` | flightplan → aero-info | 一次返回气象 + 有效 NOTAM，带 stale |
 | `POST /internal/v1/quota/try-consume` | flightplan → iam | 持久化前扣 1 次。预览不调用。幂等键去重 |
 | `GET /internal/v1/tenant-plan-stats` | iam → flightplan | 工作台：草稿/已计算计数、最近 5 条计划 |
-| `GET /internal/v1/ops/calc-stats` | iam → flightplan | 监控：计算量、失败数、耗时 |
-| `GET /internal/v1/ops/sync-runs` | iam → aero-info | 监控：气象与 NOTAM 同步记录 |
-| `GET /internal/v1/ops/cycle` | iam → navdata | 监控：当前 AIRAC 周期 |
+| `GET /internal/v1/ops/calc-stats` | iam → flightplan | 监控：成功/失败数、失败率、P95 耗时、最近失败列表（from/to 可选，缺省近 24h，最大 366 天） |
+| `GET /internal/v1/ops/sync-runs` | iam → aero-info | 监控：最近气象与 NOTAM 同步记录（进程内有界 100 条，`upserted=0`，重启后清空） |
+| `GET /internal/v1/ops/cycle` | iam → navdata | 监控：当前 ACTIVE AIRAC 周期及机场/跑道/航路点/航路/机型/燃油政策数量 |
 
 ---
 
