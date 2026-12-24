@@ -1,5 +1,6 @@
 package com.aerotally.iam.web;
 
+import com.aerotally.iam.messaging.AuditEventHandler;
 import com.aerotally.iam.service.AuditLogService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,6 +55,9 @@ class IamAuditApiTest {
     @Autowired
     private AuditLogService auditLogService;
 
+    @Autowired
+    private AuditEventHandler auditEventHandler;
+
     private static RequestPostProcessor platformJwt(List<String> permissions) {
         return jwt().jwt(j -> j.subject("1")
                         .claim("roles", List.of("PLATFORM_ADMIN"))
@@ -79,6 +83,36 @@ class IamAuditApiTest {
     @BeforeEach
     void clearAuditLog() {
         jdbcTemplate.update("DELETE FROM audit_log");
+    }
+
+    @Test
+    void auditEventHandlerPersistsOutboxEventIdempotently() {
+        String message = """
+                {"eventId":"evt-audit-1","event":"at-audit-event","occurredAt":"2026-12-24T01:02:03Z",
+                 "tenantId":"tn_1","actorId":"usr_2",
+                 "data":{"action":"flightplan.calculated","resourceType":"flight_plan","resourceId":"fp_1",
+                         "result":"SUCCESS","detail":{"planNo":"AT-20261224-0001","version":1},"traceId":"trace-1"}}
+                """;
+
+        assertThat(auditEventHandler.handle(message)).isTrue();
+        assertThat(auditEventHandler.handle(message)).isFalse();
+        assertThat(auditEventHandler.handle("not-json")).isFalse();
+        assertThat(auditEventHandler.handle("{\"event\":\"at-audit-event\",\"data\":{}}")).isFalse();
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE event_id = 'evt-audit-1'", Integer.class);
+        assertThat(count).isEqualTo(1);
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT tenant_id, actor_id, action, resource_type, resource_id, result, trace_id, "
+                        + "CAST(detail AS VARCHAR) AS detail FROM audit_log WHERE event_id = 'evt-audit-1'");
+        assertThat(((Number) row.get("tenant_id")).longValue()).isEqualTo(1L);
+        assertThat(((Number) row.get("actor_id")).longValue()).isEqualTo(2L);
+        assertThat(row.get("action")).isEqualTo("flightplan.calculated");
+        assertThat(row.get("resource_type")).isEqualTo("flight_plan");
+        assertThat(row.get("resource_id")).isEqualTo("fp_1");
+        assertThat(row.get("result")).isEqualTo("SUCCESS");
+        assertThat(row.get("trace_id")).isEqualTo("trace-1");
+        assertThat(String.valueOf(row.get("detail"))).contains("AT-20261224-0001");
     }
 
     @Test

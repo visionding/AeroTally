@@ -15,6 +15,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -109,6 +110,47 @@ public class AuditLogService {
             jdbc.update(sql, params);
         } catch (RuntimeException ex) {
             log.warn("Failed to write audit log action={}: {}", action, ex.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Idempotent insert for events received from {@code at-audit-event}; duplicate eventIds are ignored.
+     *
+     * @return true when a new row was inserted
+     */
+    public boolean recordEvent(String eventId, Long tenantId, Long actorId, String action, String resourceType,
+                               String resourceId, String result, Map<String, Object> detail, String traceId,
+                               OffsetDateTime createdAt) {
+        if (eventId == null || eventId.isBlank()) {
+            return false;
+        }
+        String normalizedEventId = truncate(eventId, 64);
+        try {
+            Integer existing = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM audit_log WHERE event_id = :eventId",
+                    new MapSqlParameterSource().addValue("eventId", normalizedEventId), Integer.class);
+            if (existing != null && existing > 0) {
+                return false;
+            }
+            MapSqlParameterSource params = new MapSqlParameterSource()
+                    .addValue("eventId", normalizedEventId)
+                    .addValue("tenantId", tenantId)
+                    .addValue("actorId", actorId)
+                    .addValue("action", truncate(action == null || action.isBlank() ? "unknown" : action, 64))
+                    .addValue("resourceType", truncate(resourceType, 64))
+                    .addValue("resourceId", truncate(resourceId, 64))
+                    .addValue("result", RESULT_FAILURE.equals(result) ? RESULT_FAILURE : RESULT_SUCCESS)
+                    .addValue("detail", writeJson(detail))
+                    .addValue("traceId", truncate(traceId, 64))
+                    .addValue("createdAt", createdAt == null ? OffsetDateTime.now(ZoneOffset.UTC) : createdAt);
+            String detailParam = postgres ? "CAST(:detail AS jsonb)" : ":detail";
+            String sql = "INSERT INTO audit_log (event_id, tenant_id, actor_id, action, resource_type, resource_id, "
+                    + "result, detail, trace_id, created_at) VALUES (:eventId, :tenantId, :actorId, :action, "
+                    + ":resourceType, :resourceId, :result, " + detailParam + ", :traceId, :createdAt)";
+            jdbc.update(sql, params);
+            return true;
+        } catch (DataIntegrityViolationException ex) {
+            return false;
         }
     }
 
