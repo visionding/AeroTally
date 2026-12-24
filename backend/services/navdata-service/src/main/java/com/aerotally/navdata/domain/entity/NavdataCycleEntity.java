@@ -16,6 +16,9 @@ public class NavdataCycleEntity {
     private OffsetDateTime effectiveTo;
     private String status;
     private OffsetDateTime publishedAt;
+    private Integer airportCount;
+    private Integer airwayCount;
+    private Integer waypointCount;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -29,4 +32,10 @@ public class NavdataCycleEntity {
     public void setStatus(String status) { this.status = status; }
     public OffsetDateTime getPublishedAt() { return publishedAt; }
     public void setPublishedAt(OffsetDateTime publishedAt) { this.publishedAt = publishedAt; }
+    public Integer getAirportCount() { return airportCount; }
+    public void setAirportCount(Integer airportCount) { this.airportCount = airportCount; }
+    public Integer getAirwayCount() { return airwayCount; }
+    public void setAirwayCount(Integer airwayCount) { this.airwayCount = airwayCount; }
+    public Integer getWaypointCount() { return waypointCount; }
+    public void setWaypointCount(Integer waypointCount) { this.waypointCount = waypointCount; }
 }

@@ -21,7 +21,7 @@ class NavdataMigrationTest {
                 .locations("classpath:db/migration-h2")
                 .load();
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
 
         try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement();
@@ -40,7 +40,7 @@ class NavdataMigrationTest {
                 .locations("classpath:db/migration-h2", "classpath:db/demo-migration-h2")
                 .load();
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
 
         try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement()) {
@@ -52,6 +52,10 @@ class NavdataMigrationTest {
             assertCount(statement, "SELECT COUNT(*) FROM aircraft_type", 5);
             assertCount(statement, "SELECT COUNT(*) FROM fuel_policy", 3);
             assertCount(statement, "SELECT COUNT(*) FROM navdata_cycle WHERE status = 'ACTIVE'", 1);
+            assertCount(statement, "SELECT airport_count FROM navdata_cycle WHERE status = 'ACTIVE'", 35);
+            assertCount(statement, "SELECT airway_count FROM navdata_cycle WHERE status = 'ACTIVE'", 80);
+            assertCount(statement, "SELECT waypoint_count FROM navdata_cycle WHERE status = 'ACTIVE'", 300);
+            assertCount(statement, "SELECT COUNT(*) FROM airac_import_job", 0);
             assertCount(statement, """
                     SELECT COUNT(*)
                     FROM airway_segment s
