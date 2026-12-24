@@ -175,7 +175,7 @@ paths:
       operationId: getOpsSyncRuns
       summary: 气象与 NOTAM 同步/拉取运行记录（iam 监控聚合调用）
       description: |
-        返回最近的气象与 NOTAM provider 调用记录（内存环形缓冲，进程重启后清空）。
+        返回最近的气象与 NOTAM provider 调用记录（持久化于 `sync_run` 表，按 startedAt 倒序）。
         当前 provider 为按请求拉取模式，每次拉取记录 fetched/failed 与耗时。仅服务间内部调用。
       security:
         - bearerAuth: []
