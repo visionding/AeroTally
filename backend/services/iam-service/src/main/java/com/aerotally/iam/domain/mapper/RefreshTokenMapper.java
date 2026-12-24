@@ -37,4 +37,20 @@ public interface RefreshTokenMapper extends BaseMapper<RefreshToken> {
                AND revoked_at IS NULL
             """)
     int revokeByMembership(@Param("membershipId") long membershipId, @Param("now") OffsetDateTime now);
+
+    @Update("""
+            UPDATE refresh_token
+               SET revoked_at = #{now}
+             WHERE tenant_id = #{tenantId}
+               AND revoked_at IS NULL
+            """)
+    int revokeByTenant(@Param("tenantId") long tenantId, @Param("now") OffsetDateTime now);
+
+    @Update("""
+            UPDATE refresh_token
+               SET revoked_at = #{now}
+             WHERE user_id = #{userId}
+               AND revoked_at IS NULL
+            """)
+    int revokeByUser(@Param("userId") long userId, @Param("now") OffsetDateTime now);
 }

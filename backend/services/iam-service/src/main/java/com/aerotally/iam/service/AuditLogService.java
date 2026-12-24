@@ -172,6 +172,16 @@ public class AuditLogService {
                 .traceId(TraceContext.currentTraceId());
     }
 
+    /**
+     * Latest audit entries across all tenants for the platform dashboard. Caller must enforce monitor:read.
+     */
+    public List<AuditLogEntry> recentEntries(int limit) {
+        int effectiveLimit = Math.max(1, Math.min(limit, 20));
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("limit", effectiveLimit);
+        return jdbc.query(SELECT_COLUMNS + "ORDER BY a.created_at DESC, a.id DESC LIMIT :limit",
+                params, (rs, rowNum) -> mapEntry(rs));
+    }
+
     public ExportFile exportCsv(AuthUser actor, AuditLogSearchRequest request) {
         QueryParts query = buildQuery(actor, request, true);
         MapSqlParameterSource countParams = new MapSqlParameterSource(query.params());

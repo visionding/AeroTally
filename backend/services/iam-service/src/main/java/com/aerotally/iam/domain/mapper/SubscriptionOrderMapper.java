@@ -13,7 +13,7 @@ import java.util.List;
 public interface SubscriptionOrderMapper {
 
     @Select("""
-            SELECT id, code, name, features, calc_quota, price_cents, status
+            SELECT id, code, name, description, features, calc_quota, price_cents, status
             FROM subscription_plan
             WHERE status = 'ACTIVE'
             ORDER BY price_cents, id
@@ -21,7 +21,7 @@ public interface SubscriptionOrderMapper {
     List<PlanRow> findActivePlans();
 
     @Select("""
-            SELECT id, code, name, features, calc_quota, price_cents, status
+            SELECT id, code, name, description, features, calc_quota, price_cents, status
             FROM subscription_plan
             WHERE code = #{code} AND status = 'ACTIVE'
             """)
@@ -88,7 +88,8 @@ public interface SubscriptionOrderMapper {
 
     @Update("""
             UPDATE tenant_subscription
-            SET plan_id = #{planId}, status = 'ACTIVE', starts_at = #{startsAt}, ends_at = #{endsAt}
+            SET plan_id = #{planId}, quota_override = NULL, status = 'ACTIVE',
+                starts_at = #{startsAt}, ends_at = #{endsAt}
             WHERE tenant_id = #{tenantId}
             """)
     int updateTenantSubscription(@Param("tenantId") long tenantId,

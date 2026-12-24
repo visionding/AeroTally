@@ -14,7 +14,8 @@ public interface SubscriptionMapper {
             SELECT p.code AS plan_code,
                    p.name AS plan_name,
                    p.features AS features,
-                   p.calc_quota AS calc_quota,
+                   COALESCE(ts.quota_override, p.calc_quota) AS calc_quota,
+                   ts.quota_override AS quota_override,
                    ts.status AS status,
                    ts.starts_at AS starts_at,
                    ts.ends_at AS ends_at,
@@ -50,4 +51,46 @@ public interface SubscriptionMapper {
                              @Param("toExclusive") OffsetDateTime toExclusive,
                              @Param("limit") int limit,
                              @Param("offset") long offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM tenant_subscription ts
+            JOIN tenant t ON t.id = ts.tenant_id
+            JOIN subscription_plan p ON p.id = ts.plan_id
+            <where>
+              <if test="tenantId != null">AND ts.tenant_id = #{tenantId}</if>
+              <if test="status != null">AND ts.status = #{status}</if>
+            </where>
+            </script>
+            """)
+    long countAllSubscriptions(@Param("tenantId") Long tenantId, @Param("status") String status);
+
+    @Select("""
+            <script>
+            SELECT ts.tenant_id,
+                   t.code AS tenant_code,
+                   t.name AS tenant_name,
+                   p.code AS plan_code,
+                   p.name AS plan_name,
+                   COALESCE(ts.quota_override, p.calc_quota) AS calc_quota,
+                   ts.used_calc_count,
+                   ts.status,
+                   ts.starts_at,
+                   ts.ends_at
+            FROM tenant_subscription ts
+            JOIN tenant t ON t.id = ts.tenant_id
+            JOIN subscription_plan p ON p.id = ts.plan_id
+            <where>
+              <if test="tenantId != null">AND ts.tenant_id = #{tenantId}</if>
+              <if test="status != null">AND ts.status = #{status}</if>
+            </where>
+            ORDER BY ts.id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<SubscriptionRecordRow> findAllSubscriptions(@Param("tenantId") Long tenantId,
+                                                     @Param("status") String status,
+                                                     @Param("limit") int limit,
+                                                     @Param("offset") long offset);
 }
