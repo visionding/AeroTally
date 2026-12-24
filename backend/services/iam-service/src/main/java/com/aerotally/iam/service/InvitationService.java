@@ -30,7 +30,9 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -60,6 +62,7 @@ public class InvitationService {
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
     private final InvitationMailSender invitationMailSender;
+    private final AuditLogService auditLogService;
 
     public InvitationService(TeamInvitationMapper invitationMapper,
                              RoleMapper roleMapper,
@@ -67,7 +70,8 @@ public class InvitationService {
                              TenantMemberMapper tenantMemberMapper,
                              PasswordEncoder passwordEncoder,
                              TransactionTemplate transactionTemplate,
-                             InvitationMailSender invitationMailSender) {
+                             InvitationMailSender invitationMailSender,
+                             AuditLogService auditLogService) {
         this.invitationMapper = invitationMapper;
         this.roleMapper = roleMapper;
         this.userAccountMapper = userAccountMapper;
@@ -75,6 +79,7 @@ public class InvitationService {
         this.passwordEncoder = passwordEncoder;
         this.transactionTemplate = transactionTemplate;
         this.invitationMailSender = invitationMailSender;
+        this.auditLogService = auditLogService;
     }
 
     public TeamInvitationList list(AuthUser actor) {
@@ -148,6 +153,13 @@ public class InvitationService {
                         inviterName,
                         invitationMailSender.buildInviteLink(inviteToken),
                         view.getExpiresAt()));
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("email", email);
+        auditDetail.put("roleCode", roleCode);
+        auditDetail.put("roleName", view.getRoleName());
+        auditDetail.put("emailDelivery", emailDelivery.getValue());
+        auditLogService.record(tenantId, actor.userId(), "team.invitation.created", "team_invitation",
+                PublicId.encode(INVITATION_ID_PREFIX, entity.getId()), AuditLogService.RESULT_SUCCESS, auditDetail);
         return new CreateTeamInvitationResponse()
                 .invitation(toModel(view, now))
                 .inviteToken(inviteToken)
@@ -183,6 +195,11 @@ public class InvitationService {
             throw new ApiException(ErrorCode.CONFLICT, "邀请状态已变化，请刷新后重试");
         }
         TeamInvitationView revoked = invitationMapper.findViewById(tenantId, invitationId);
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("email", view.getEmail());
+        auditDetail.put("roleCode", view.getRoleCode());
+        auditLogService.record(tenantId, actor.userId(), "team.invitation.revoked", "team_invitation",
+                PublicId.encode(INVITATION_ID_PREFIX, invitationId), AuditLogService.RESULT_SUCCESS, auditDetail);
         return toModel(revoked == null ? view : revoked, now);
     }
 
@@ -219,6 +236,7 @@ public class InvitationService {
             throw conflict("该邮箱已被使用", "email", "该邮箱已被使用");
         }
         String passwordHash = passwordEncoder.encode(password);
+        Long[] createdUserId = new Long[1];
         try {
             transactionTemplate.executeWithoutResult(status -> {
                 int claimed = invitationMapper.acceptIfPendingAndUnexpired(invitation.getId(), now);
@@ -233,6 +251,7 @@ public class InvitationService {
                 user.setPlatformAdmin(false);
                 user.setTokenVersion(1);
                 userAccountMapper.insert(user);
+                createdUserId[0] = user.getId();
 
                 TenantMember member = new TenantMember();
                 member.setTenantId(invitation.getTenantId());
@@ -245,6 +264,12 @@ public class InvitationService {
             throw conflict("该邮箱已被使用", "email", "该邮箱已被使用");
         }
         String tenantCode = invitationMapper.findTenantCode(invitation.getTenantId());
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("email", invitation.getEmail());
+        auditDetail.put("tenantCode", tenantCode == null ? "" : tenantCode);
+        auditLogService.record(invitation.getTenantId(), createdUserId[0], "team.invitation.accepted",
+                "team_invitation", PublicId.encode(INVITATION_ID_PREFIX, invitation.getId()),
+                AuditLogService.RESULT_SUCCESS, auditDetail);
         return new AcceptInvitationResponse(
                 invitation.getEmail(),
                 tenantCode == null ? "" : tenantCode,

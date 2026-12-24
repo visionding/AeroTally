@@ -48,7 +48,8 @@ public class AuthController implements AuthApi {
     @Override
     public ResponseEntity<AuthSessionResult> selectTenant(SelectTenantRequest selectTenantRequest) {
         AuthService.SessionOutcome outcome = authService.selectTenant(
-                WebRequestContext.bearerToken(), selectTenantRequest.getMembershipId());
+                WebRequestContext.bearerToken(), selectTenantRequest.getMembershipId(),
+                WebRequestContext.clientIp(properties.getTrustedProxies()));
         return sessionResponse(outcome);
     }
 

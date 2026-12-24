@@ -32,7 +32,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -60,6 +62,7 @@ public class AuthService {
     private final RevocationStore revocationStore;
     private final LoginAttemptService loginAttemptService;
     private final AuthProperties properties;
+    private final AuditLogService auditLogService;
 
     public AuthService(UserAccountMapper userAccountMapper,
                        TenantMemberMapper tenantMemberMapper,
@@ -70,7 +73,8 @@ public class AuthService {
                        SelectionTokenStore selectionTokenStore,
                        RevocationStore revocationStore,
                        LoginAttemptService loginAttemptService,
-                       AuthProperties properties) {
+                       AuthProperties properties,
+                       AuditLogService auditLogService) {
         this.userAccountMapper = userAccountMapper;
         this.tenantMemberMapper = tenantMemberMapper;
         this.permissionMapper = permissionMapper;
@@ -81,6 +85,7 @@ public class AuthService {
         this.revocationStore = revocationStore;
         this.loginAttemptService = loginAttemptService;
         this.properties = properties;
+        this.auditLogService = auditLogService;
     }
 
     public record LoginOutcome(LoginResponse response, String refreshToken) {
@@ -93,6 +98,7 @@ public class AuthService {
         String email = normalizeEmail(rawEmail);
         Optional<Long> lockMinutes = loginAttemptService.lockRemainingMinutes(email, clientIp);
         if (lockMinutes.isPresent()) {
+            recordLoginFailure(email, clientIp, null, "ACCOUNT_LOCKED");
             throw new ApiException(ErrorCode.ACCOUNT_LOCKED,
                     "账号已锁定，请在 " + lockMinutes.get() + " 分钟后重试");
         }
@@ -104,16 +110,19 @@ public class AuthService {
         boolean matches = user != null && user.getPasswordHash() != null && passwordMatches;
         if (!matches || !"ACTIVE".equals(user.getStatus())) {
             loginAttemptService.recordFailure(email, clientIp);
+            recordLoginFailure(email, clientIp, user, "INVALID_CREDENTIALS");
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS, "邮箱或密码错误");
         }
         loginAttemptService.clear(email, clientIp);
 
         if (Boolean.TRUE.equals(user.getPlatformAdmin())) {
+            recordLoginSuccess(user, null, null, clientIp, true);
             return platformAdminLogin(user);
         }
 
         List<MembershipView> memberships = tenantMemberMapper.findActiveMemberships(user.getId());
         if (memberships.isEmpty()) {
+            recordLoginFailure(email, clientIp, user, "TENANT_DISABLED");
             throw new ApiException(ErrorCode.TENANT_DISABLED, "未加入任何可用租户，请联系管理员");
         }
 
@@ -121,21 +130,35 @@ public class AuthService {
             MembershipView selected = memberships.stream()
                     .filter(m -> m.getTenantCode().equalsIgnoreCase(tenantCode.trim()))
                     .findFirst()
-                    .orElseThrow(() -> new ApiException(ErrorCode.TENANT_DISABLED, "租户不可用，请联系管理员"));
+                    .orElseThrow(() -> {
+                        recordLoginFailure(email, clientIp, user, "TENANT_DISABLED");
+                        return new ApiException(ErrorCode.TENANT_DISABLED, "租户不可用，请联系管理员");
+                    });
             if (!selected.tenantActive()) {
+                recordLoginFailure(email, clientIp, user, "TENANT_DISABLED");
                 throw new ApiException(ErrorCode.TENANT_DISABLED, "租户已停用，请联系管理员");
             }
+            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false);
             return tenantLogin(user, selected);
         }
 
         List<MembershipView> activeMemberships = memberships.stream().filter(MembershipView::tenantActive).toList();
         if (activeMemberships.isEmpty()) {
+            recordLoginFailure(email, clientIp, user, "TENANT_DISABLED");
             throw new ApiException(ErrorCode.TENANT_DISABLED, "租户已停用，请联系管理员");
         }
         if (activeMemberships.size() == 1) {
-            return tenantLogin(user, activeMemberships.get(0));
+            MembershipView selected = activeMemberships.get(0);
+            recordLoginSuccess(user, selected.getTenantId(), selected.getTenantCode(), clientIp, false);
+            return tenantLogin(user, selected);
         }
 
+        Map<String, Object> selectionDetail = new LinkedHashMap<>();
+        selectionDetail.put("email", email);
+        selectionDetail.put("clientIp", clientIp);
+        selectionDetail.put("tenantCount", activeMemberships.size());
+        auditLogService.record(null, user.getId(), "login.selection_required", "user",
+                PublicId.encode(USER_ID_PREFIX, user.getId()), AuditLogService.RESULT_SUCCESS, selectionDetail);
         List<Long> membershipIds = activeMemberships.stream().map(MembershipView::getMembershipId).toList();
         JwtService.SelectionToken selection = jwtService.issueSelectionToken(user.getId(), membershipIds);
         selectionTokenStore.store(selection.jwtId(), properties.getSelectionTtl());
@@ -153,6 +176,10 @@ public class AuthService {
     }
 
     public SessionOutcome selectTenant(String selectionToken, String rawMembershipId) {
+        return selectTenant(selectionToken, rawMembershipId, null);
+    }
+
+    public SessionOutcome selectTenant(String selectionToken, String rawMembershipId, String clientIp) {
         long membershipId = decodeMembershipId(rawMembershipId);
         Jwt jwt;
         try {
@@ -181,6 +208,7 @@ public class AuthService {
         if (!selectionTokenStore.consume(jwt.getId())) {
             throw new ApiException(ErrorCode.UNAUTHORIZED, "选择凭证已失效，请重新登录");
         }
+        recordLoginSuccess(user, membership.getTenantId(), membership.getTenantCode(), clientIp, false);
         return issueSession(user, membership);
     }
 
@@ -244,6 +272,33 @@ public class AuthService {
             throw new ApiException(ErrorCode.TENANT_DISABLED, "租户已停用，请联系管理员");
         }
         return buildMe(user, membership, authUser.roles(), authUser.permissions());
+    }
+
+    private void recordLoginFailure(String email, String clientIp, UserAccount user, String reason) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("email", email);
+        if (clientIp != null) {
+            detail.put("clientIp", clientIp);
+        }
+        detail.put("reason", reason);
+        auditLogService.record(null, user == null ? null : user.getId(), "login.failure", "user",
+                user == null ? null : PublicId.encode(USER_ID_PREFIX, user.getId()),
+                AuditLogService.RESULT_FAILURE, detail);
+    }
+
+    private void recordLoginSuccess(UserAccount user, Long tenantId, String tenantCode,
+                                    String clientIp, boolean platformAdmin) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("email", user.getEmail());
+        if (clientIp != null) {
+            detail.put("clientIp", clientIp);
+        }
+        if (tenantCode != null) {
+            detail.put("tenantCode", tenantCode);
+        }
+        detail.put("platformAdmin", platformAdmin);
+        auditLogService.record(tenantId, user.getId(), "login.success", "user",
+                PublicId.encode(USER_ID_PREFIX, user.getId()), AuditLogService.RESULT_SUCCESS, detail);
     }
 
     private LoginOutcome platformAdminLogin(UserAccount user) {
