@@ -47,13 +47,6 @@ class FlightplanInternalApiTest {
     @MockBean
     private QuotaClient quotaClient;
 
-    @BeforeEach
-    void cleanTestPlans() {
-        jdbcTemplate.update("DELETE FROM flight_plan_snapshot WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
-        jdbcTemplate.update("DELETE FROM flight_plan_idempotency WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
-        jdbcTemplate.update("DELETE FROM flight_plan WHERE tenant_id = 1");
-    }
-
     private static RequestPostProcessor tenantJwt(long tenantId) {
         List<String> permissions = List.of("flightplan:read");
         return jwt().jwt(j -> j.subject("2")
@@ -75,6 +68,14 @@ class FlightplanInternalApiTest {
                      etd_utc, input_json, status, current_version, created_by, created_at, updated_at, deleted)
                 VALUES (?, 1, ?, ?, ?, 'A320', ?, '{}', ?, 1, 2, ?, ?, ?)
                 """, publicId, planNo, origin, destination, createdAt.plusHours(2), status, createdAt, createdAt, deleted);
+    }
+
+    @BeforeEach
+    void cleanTestPlans() {
+        jdbcTemplate.update("DELETE FROM calc_failure WHERE tenant_id = 1");
+        jdbcTemplate.update("DELETE FROM flight_plan_snapshot WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
+        jdbcTemplate.update("DELETE FROM flight_plan_idempotency WHERE plan_id IN (SELECT id FROM flight_plan WHERE tenant_id = 1)");
+        jdbcTemplate.update("DELETE FROM flight_plan WHERE tenant_id = 1");
     }
 
     @Test
@@ -106,6 +107,49 @@ class FlightplanInternalApiTest {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         mockMvc.perform(get("/internal/v1/tenant-plan-stats").param("tenantId", "bad")
+                        .with(tenantJwt(1)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void opsCalcStatsAggregatesSnapshotsFailuresAndP95() throws Exception {
+        OffsetDateTime base = OffsetDateTime.parse("2026-12-21T00:00:00Z");
+        insertPlan("fp_ops_1", "FP-OPS-01", "ZSPD", "ZBAA", "CALCULATED", false, base);
+        Long planId = jdbcTemplate.queryForObject(
+                "SELECT id FROM flight_plan WHERE public_id = 'fp_ops_1'", Long.class);
+        for (int version = 1; version <= 5; version++) {
+            jdbcTemplate.update("""
+                    INSERT INTO flight_plan_snapshot
+                        (plan_id, tenant_id, version, trigger_action, triggered_by, navdata_cycle,
+                         weather_snapshot_at, input_json, result_json, calculated_at, duration_ms)
+                    VALUES (?, 1, ?, 'CREATE', 2, 'DEMO-2614', ?, '{}', '{}', ?, ?)
+                    """, planId, version, base.plusMinutes(version), base.plusMinutes(version), version * 10L);
+        }
+        jdbcTemplate.update("""
+                INSERT INTO calc_failure
+                    (tenant_id, plan_id, plan_no, error_code, message, trace_id, occurred_at)
+                VALUES (1, ?, 'FP-OPS-01', 'VALIDATION_ERROR', 'boom', 'trace-1', ?)
+                """, planId, base.plusMinutes(6));
+
+        mockMvc.perform(get("/internal/v1/ops/calc-stats")
+                        .param("from", base.minusHours(1).toString())
+                        .param("to", base.plusHours(1).toString())
+                        .with(tenantJwt(1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.succeeded").value(5))
+                .andExpect(jsonPath("$.data.failed").value(1))
+                .andExpect(jsonPath("$.data.failureRate").value(0.1667))
+                .andExpect(jsonPath("$.data.p95DurationMs").value(50))
+                .andExpect(jsonPath("$.data.failures", hasSize(1)))
+                .andExpect(jsonPath("$.data.failures[0].planId").value("fp_" + planId))
+                .andExpect(jsonPath("$.data.failures[0].planNo").value("FP-OPS-01"))
+                .andExpect(jsonPath("$.data.failures[0].errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.data.failures[0].traceId").value("trace-1"));
+
+        mockMvc.perform(get("/internal/v1/ops/calc-stats")
+                        .param("from", base.toString())
+                        .param("to", base.toString())
                         .with(tenantJwt(1)))
                 .andExpect(status().isBadRequest());
     }
