@@ -9,6 +9,7 @@ type AdminNavKey =
   | 'dashboard'
   | 'monitor'
   | 'navdata'
+  | 'templates'
   | 'tenants'
   | 'subscription-plans'
   | 'users'
@@ -23,6 +24,7 @@ export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
   const canNavdata =
     (me?.permissions.includes('navdata:read') ?? false) ||
     (me?.permissions.includes('navdata:write') ?? false);
+  const canTemplates = me?.permissions.includes('navdata:write') ?? false;
 
   const handleLogout = async () => {
     await signOut();
@@ -60,6 +62,15 @@ export function AdminHeader({ active }: { active: AdminNavKey }): JSX.Element {
               onClick={() => navigate('/navdata')}
             >
               航空数据
+            </Button>
+          ) : null}
+          {canTemplates ? (
+            <Button
+              theme={active === 'templates' ? 'light' : 'borderless'}
+              size="small"
+              onClick={() => navigate('/templates')}
+            >
+              机型与模板
             </Button>
           ) : null}
           {canManage ? (

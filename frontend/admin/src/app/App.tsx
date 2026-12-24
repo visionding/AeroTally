@@ -7,6 +7,7 @@ import { DashboardPage } from '@/pages/DashboardPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { MonitorPage } from '@/pages/MonitorPage';
 import { NavdataPage } from '@/pages/NavdataPage';
+import { TemplatesPage } from '@/pages/TemplatesPage';
 import { SubscriptionPlansPage } from '@/pages/SubscriptionPlansPage';
 import { TenantDetailPage } from '@/pages/TenantDetailPage';
 import { TenantsPage } from '@/pages/TenantsPage';
@@ -61,6 +62,14 @@ export function App(): JSX.Element {
         element={
           <ProtectedRoute>
             <NavdataPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/templates"
+        element={
+          <ProtectedRoute>
+            <TemplatesPage />
           </ProtectedRoute>
         }
       />
