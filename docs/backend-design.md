@@ -368,7 +368,7 @@ flowchart LR
 - **生产端**（`OutboxService`）：与业务状态变更处于同一本地事务，写入 `at-audit-event` 信封 `{eventId, event, occurredAt, tenantId, actorId, data:{action, resourceType, resourceId, result, detail, traceId}}`（ID 使用 `tn_` / `usr_` 公共标识）。`FlightPlanService` 在创建（草稿/计算）、编辑草稿、重算、导出 OFP、删除草稿与归档计划成功时入队 `flightplan.created|updated|calculated|recalculated|exported|deleted|archived`。`at-plan-calculated` Webhook 事件仍沿用已有直发通道。
 - **中继**（`OutboxRelay`，`@Scheduled` 默认 2s 轮询，`aerotally.outbox.*` 可配 batch-size=50、max-attempts=5、base-backoff-seconds=5、stale-lock-seconds=300）：批量读取到期 `PENDING` 行，逐条以 `UPDATE ... WHERE status='PENDING'` 原子认领为 `SENDING` 后发布，成功置 `SENT` 并记录 `sent_at`；失败按指数退避（上限 300s）回到 `PENDING`，达到最大次数置 `FAILED`；启动/轮询时回收超时 `SENDING` 锁。投递语义为至少一次，消费端按 `eventId` 幂等。
 - **消费端**（`AuditEventHandler` + `AuditEventConsumer`）：`@Profile("!memory")` 的 RocketMQ 监听 `at-audit-event`，消费组 `${aerotally.audit.consumer-group:at-iam-audit}`；解析信封并调用 `AuditLogService.recordEvent` 写入 `audit_log`，`V11__audit_event_id.sql`（PG/H2 同步）增加 `event_id` 与唯一索引 `uq_audit_log_event_id` 实现数据库级幂等（重复消息忽略，非法 JSON/标识告警后确认，数据库异常上抛触发 RocketMQ 重试）。登录与 IAM 自身审计仍直接落库（`event_id` 为空）。
-- **测试**：`OutboxRelayTest` 覆盖发布并置 `SENT`、发布失败退避重试直至 `FAILED`、超时 `SENDING` 锁回收；`FlightPlanApiTest` 校验计算计划会写入 `flightplan.calculated` 审计 outbox 信封；`IamAuditApiTest` 校验审计事件幂等落库与非法消息忽略；`H2MigrationTest` 迁移数更新为 11/13。
+- **测试**：`OutboxRelayTest` 覆盖发布并置 `SENT`、发布失败退避重试直至 `FAILED`、超时 `SENDING` 锁回收；`FlightPlanApiTest` 校验计算计划会写入 `flightplan.calculated` 审计 outbox 信封；`IamAuditApiTest` 校验审计事件幂等落库与非法消息忽略；`H2MigrationTest` 迁移数更新为 12/14。
 
 ### 4.14 计算 Bulkhead 与本地单飞（M5）
 
@@ -387,6 +387,15 @@ flowchart LR
 - **执行**（`CalcJobWorker`）：消费 `at-calc-requested`（RocketMQ 消费组 `${aerotally.calc-job.consumer-group:at-flightplan-calc}`；memory profile 由 `InMemoryCalcJobListener` 订阅进程内总线并以 `${aerotally.calc-job.worker-threads:4}` 有界线程池异步执行）。worker 解析 `jobId`，以 `UPDATE ... WHERE id=? AND status='QUEUED'` 原子认领为 `RUNNING`，重复投递/已完成任务直接忽略；解析 `request_json` 后调用 `FlightPlanService.createAsyncPlan`（复用创建事务、配额 `try-consume`、版本快照、审计 outbox 与 `at-plan-calculated` 事件）；成功写回 `plan_id`/`plan_public_id`、`finished_at`、`duration_ms` 为 `SUCCEEDED`；捕获 `ApiException` 记录业务错误码（如 `QUOTA_EXCEEDED`、`VALIDATION_ERROR`）与截断后的错误消息为 `FAILED`，其他异常记录 `INTERNAL_ERROR`。配额在落库前按任务逐条扣减，失败自动释放。
 - **配置**：flightplan-service `application.yml` 增加 `aerotally.calc-job.worker-threads` / `consumer-group`（环境变量 `CALC_JOB_WORKER_THREADS` / `CALC_JOB_CONSUMER_GROUP`）。
 - **测试**：`FlightplanBatchApiTest` 覆盖批量提交 202 与 outbox 信封、任务 QUEUED→RUNNING→SUCCEEDED 并生成计划与版本 1、配额按任务扣减、重复投递不重复计算、跨租户 404、批量校验字段前缀与空列表 400、配额失败记录 `FAILED`/`QUOTA_EXCEEDED`，以及认证/权限/404 校验。
+### 4.16 系统配置（P1）
+
+- **契约**：`contracts/openapi/iam.yaml` 新增 `settings` tag 与 `GET/PUT /api/v1/settings`（`setting:manage`），返回 `SystemSettings { defaultAlternateRadiusNm, announcement, demoBannerEnabled, updatedBy, updatedAt }`；PUT 请求体 `UpdateSettingsRequest` 全量更新，`defaultAlternateRadiusNm` 50–500、`announcement` ≤500 字符。
+- **存储与迁移**：`V12__system_settings.sql`（PG/H2 同步）新建单行表 `system_setting`（`id=1` 约束、默认备降半径 CHECK 50–500），迁移预置默认值 `200 / '' / true`；H2 迁移数更新为 12（含 demo 为 14）。
+- **服务与控制器**（`SystemSettingService` / `SettingsController`）：GET 读取单行配置缺失时回退默认值；PUT 在事务内规范化公告文案（trim）并更新单行，写入 `audit_log`（action `settings.updated`、resource `system_setting#system`，detail 含新半径、横幅开关与公告是否变更）；控制器类级 `@PreAuthorize("hasAuthority('setting:manage')")`，参数校验失败返回 400 `VALIDATION_ERROR`。
+- **Admin 前端**：新增 `/settings` 页面（`SettingsPage.tsx`）与导航项「系统配置」（仅 `setting:manage` 可见），支持编辑默认备降半径、公告文案（字数计数）与演示环境横幅开关并展示最近更新时间/操作人；保存后失效 `['settings']` 查询；无权限时展示提示 Banner。
+- **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加内存 `mockSystemSettings` 与 GET/PUT mock，校验 `setting:manage` 权限与字段范围；`packages/api-client/src/index.ts` 导出生成的 `settings` 客户端。
+- **测试**：`IamSettingsApiTest` 覆盖未认证 401、缺少权限 403、默认值读取、更新后持久化与 `usr_` 更新人、`settings.updated` 审计记录、非法半径/超长公告/缺少横幅开关 400 且不落库。
+
 
 ---
 

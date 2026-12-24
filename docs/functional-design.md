@@ -394,10 +394,10 @@
 - **接口**：`POST /api/v1/audit-logs/search`、`GET /api/v1/audit-logs/{id}`、`POST /api/v1/audit-logs/export`（按当前筛选导出 UTF-8 CSV，最多 10000 条，已做公式注入防护）。
 - **权限**：`audit:read`；非平台管理员只能查看自己所属租户的审计日志。
 
-### 4.10 系统配置 `/settings`（P1）
+### 4.10 系统配置 `/settings`（P1，已实现）
 
-- **内容**：系统参数/字典（默认备降半径、公告文案、功能默认开关等）；`GET/PUT /api/v1/settings`。
-- **权限**：`setting:manage`；未实现时菜单隐藏。
+- **内容**：平台级系统参数与功能默认开关——默认备降半径（50–500 NM）、公告文案（≤500 字符，留空不展示）、演示环境提示横幅开关；`GET/PUT /api/v1/settings` 返回 `SystemSettings` 并展示最近更新人与时间，更新写入审计 `settings.updated`。
+- **权限**：`setting:manage`；未实现时菜单隐藏（当前 UI 对无权限账号展示提示 Banner）。
 
 ---
 
