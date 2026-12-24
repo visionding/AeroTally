@@ -59,19 +59,22 @@ public class InvitationService {
     private final TenantMemberMapper tenantMemberMapper;
     private final PasswordEncoder passwordEncoder;
     private final TransactionTemplate transactionTemplate;
+    private final InvitationMailSender invitationMailSender;
 
     public InvitationService(TeamInvitationMapper invitationMapper,
                              RoleMapper roleMapper,
                              UserAccountMapper userAccountMapper,
                              TenantMemberMapper tenantMemberMapper,
                              PasswordEncoder passwordEncoder,
-                             TransactionTemplate transactionTemplate) {
+                             TransactionTemplate transactionTemplate,
+                             InvitationMailSender invitationMailSender) {
         this.invitationMapper = invitationMapper;
         this.roleMapper = roleMapper;
         this.userAccountMapper = userAccountMapper;
         this.tenantMemberMapper = tenantMemberMapper;
         this.passwordEncoder = passwordEncoder;
         this.transactionTemplate = transactionTemplate;
+        this.invitationMailSender = invitationMailSender;
     }
 
     public TeamInvitationList list(AuthUser actor) {
@@ -130,9 +133,25 @@ public class InvitationService {
         if (view == null) {
             throw new ApiException(ErrorCode.INTERNAL_ERROR, "创建邀请失败");
         }
+        String tenantName = invitationMapper.findTenantName(tenantId);
+        UserAccount inviter = userAccountMapper.selectById(actor.userId());
+        String inviterName = inviter != null && inviter.getDisplayName() != null
+                && !inviter.getDisplayName().isBlank()
+                ? inviter.getDisplayName() : "租户管理员";
+        CreateTeamInvitationResponse.EmailDeliveryEnum emailDelivery = invitationMailSender.send(
+                new InvitationMailSender.InvitationMail(
+                        entity.getId(),
+                        email,
+                        displayName,
+                        view.getRoleName(),
+                        tenantName == null || tenantName.isBlank() ? "航筹 AeroTally" : tenantName,
+                        inviterName,
+                        invitationMailSender.buildInviteLink(inviteToken),
+                        view.getExpiresAt()));
         return new CreateTeamInvitationResponse()
                 .invitation(toModel(view, now))
-                .inviteToken(inviteToken);
+                .inviteToken(inviteToken)
+                .emailDelivery(emailDelivery);
     }
 
     public TeamInvitation revoke(AuthUser actor, String rawInvitationId) {

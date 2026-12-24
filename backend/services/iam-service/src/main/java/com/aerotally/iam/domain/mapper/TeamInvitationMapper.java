@@ -58,6 +58,13 @@ public interface TeamInvitationMapper extends BaseMapper<TeamInvitationEntity> {
             """)
     String findTenantCode(@Param("tenantId") long tenantId);
 
+    @Select("""
+            SELECT name
+            FROM tenant
+            WHERE id = #{tenantId}
+            """)
+    String findTenantName(@Param("tenantId") long tenantId);
+
     @Update("""
             UPDATE team_invitation
             SET status = 'REVOKED'
