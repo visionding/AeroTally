@@ -38,6 +38,7 @@ import {
   SummaryCards,
   WarningsPanel,
 } from '@/components/plans/ResultPanels';
+import { RouteMapCard } from '@/components/plans/RouteMapCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -142,6 +143,7 @@ export function PlanDetailPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = parseTab(searchParams.get('tab'));
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [selectedLegSeq, setSelectedLegSeq] = useState<number | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
 
@@ -160,6 +162,11 @@ export function PlanDetailPage(): JSX.Element {
     enabled: Boolean(id),
   });
   const plan = detailQuery.data;
+  const currentResultVersion = plan?.result?.meta?.version ?? null;
+
+  useEffect(() => {
+    setSelectedLegSeq(null);
+  }, [id, currentResultVersion]);
 
   const versionsQuery = useQuery({
     queryKey: ['flight-plan', id, 'versions'],
@@ -480,6 +487,18 @@ export function PlanDetailPage(): JSX.Element {
 
       <InputParams plan={plan} />
 
+      <RouteMapCard
+        plan={plan}
+        result={result}
+        selectedLegSeq={selectedLegSeq}
+        onSelectLeg={(seq) => {
+          setSelectedLegSeq(seq);
+          if (seq !== null && tab !== 'legs') setTab('legs');
+        }}
+        canCompute={plan.status === 'DRAFT' && canUpdate}
+        onCompute={() => setConfirmAction('compute')}
+      />
+
       {result ? (
         <>
           <SummaryCards result={result} />
@@ -493,16 +512,7 @@ export function PlanDetailPage(): JSX.Element {
           ) : null}
           <WarningsPanel warnings={result.warnings} />
         </>
-      ) : (
-        <Card className="w-full border-dashed">
-          <CardContent className="p-0">
-            <EmptyResult
-              canCompute={plan.status === 'DRAFT' && canUpdate}
-              onCompute={() => setConfirmAction('compute')}
-            />
-          </CardContent>
-        </Card>
-      )}
+      ) : null}
 
       <Card className="w-full overflow-hidden">
         <div className="flex w-full items-center gap-1 overflow-x-auto border-b border-border px-2 pt-1 sm:px-4">
@@ -534,7 +544,11 @@ export function PlanDetailPage(): JSX.Element {
         <div className="w-full p-4 sm:p-5">
           {tab === 'legs' ? (
             result ? (
-              <LegsTable legs={result.legs} />
+              <LegsTable
+                legs={result.legs}
+                selectedLegSeq={selectedLegSeq}
+                onSelectLeg={setSelectedLegSeq}
+              />
             ) : (
               <EmptyResult
                 canCompute={plan.status === 'DRAFT' && canUpdate}

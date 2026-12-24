@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import {
   AlertTriangle,
   CircleDollarSign,
@@ -283,7 +284,25 @@ export function FuelWeightPanel({
   );
 }
 
-export function LegsTable({ legs }: { legs: LegResult[] }): JSX.Element {
+export function LegsTable({
+  legs,
+  selectedLegSeq = null,
+  onSelectLeg,
+}: {
+  legs: LegResult[];
+  selectedLegSeq?: number | null;
+  onSelectLeg?: (seq: number | null) => void;
+}): JSX.Element {
+  const rowRefs = useRef(new Map<number, HTMLTableRowElement>());
+
+  useEffect(() => {
+    if (selectedLegSeq == null) return;
+    rowRefs.current.get(selectedLegSeq)?.scrollIntoView({
+      block: 'nearest',
+      behavior: 'smooth',
+    });
+  }, [selectedLegSeq]);
+
   if (legs.length === 0) {
     return (
       <Card>
@@ -311,9 +330,47 @@ export function LegsTable({ legs }: { legs: LegResult[] }): JSX.Element {
             </tr>
           </thead>
           <tbody>
-            {legs.map((leg) => (
-              <tr key={leg.seq} className="border-t border-border/70">
-                <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{leg.seq}</td>
+            {legs.map((leg) => {
+              const selected = selectedLegSeq === leg.seq;
+              return (
+              <tr
+                key={leg.seq}
+                ref={(node) => {
+                  if (node) rowRefs.current.set(leg.seq, node);
+                  else rowRefs.current.delete(leg.seq);
+                }}
+                data-selected={selected || undefined}
+                tabIndex={onSelectLeg ? 0 : undefined}
+                aria-selected={onSelectLeg ? selected : undefined}
+                onClick={
+                  onSelectLeg
+                    ? () => onSelectLeg(selected ? null : leg.seq)
+                    : undefined
+                }
+                onKeyDown={
+                  onSelectLeg
+                    ? (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onSelectLeg(selected ? null : leg.seq);
+                        }
+                      }
+                    : undefined
+                }
+                className={cn(
+                  'border-t border-border/70 transition-colors',
+                  onSelectLeg && 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  selected ? 'bg-warning/10 hover:bg-warning/15' : onSelectLeg && 'hover:bg-secondary/40',
+                )}
+              >
+                <td
+                  className={cn(
+                    'px-4 py-2.5 tabular-nums',
+                    selected ? 'font-semibold text-warning' : 'text-muted-foreground',
+                  )}
+                >
+                  {leg.seq}
+                </td>
                 <td className="px-4 py-2.5 font-medium">{leg.from}</td>
                 <td className="px-4 py-2.5 font-medium">{leg.to}</td>
                 <td className="px-4 py-2.5">
@@ -337,7 +394,8 @@ export function LegsTable({ legs }: { legs: LegResult[] }): JSX.Element {
                 <td className="px-4 py-2.5 text-right tabular-nums">{formatKg(leg.fuelKg)}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{formatFt(leg.altitudeFt)}</td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
