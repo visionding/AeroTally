@@ -58,6 +58,11 @@ public class MockWeatherProvider implements WeatherProvider {
         return new WindObservation(ident.toUpperCase(), altitudeFt, windDir, windKt, tempC);
     }
 
+    @Override
+    public String source() {
+        return SOURCE;
+    }
+
     private static Instant effectiveHour(Instant at) {
         Instant base = at == null ? Instant.now() : at;
         return base.truncatedTo(ChronoUnit.HOURS);

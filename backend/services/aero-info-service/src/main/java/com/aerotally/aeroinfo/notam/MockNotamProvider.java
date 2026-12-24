@@ -39,4 +39,9 @@ public class MockNotamProvider implements NotamProvider {
         }
         return notams;
     }
+
+    @Override
+    public String source() {
+        return SOURCE;
+    }
 }

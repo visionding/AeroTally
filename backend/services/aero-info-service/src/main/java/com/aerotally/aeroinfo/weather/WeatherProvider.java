@@ -12,4 +12,9 @@ public interface WeatherProvider {
     WeatherObservation taf(String stationIcao, Instant at);
 
     WindObservation wind(String ident, int altitudeFt, Instant at);
+
+    /**
+     * Stable source label for observations returned by this provider.
+     */
+    String source();
 }
