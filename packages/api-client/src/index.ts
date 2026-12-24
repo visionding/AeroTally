@@ -4,6 +4,7 @@ export * from './generated/me/me';
 export * from './generated/roles/roles';
 export * from './generated/team/team';
 export * from './generated/invitations/invitations';
+export * from './generated/audit/audit';
 export * from './generated/subscription/subscription';
 export * from './generated/workspace/workspace';
 export * from './generated/api-keys/api-keys';

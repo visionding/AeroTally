@@ -30,6 +30,8 @@ tags:
     description: 当前用户站内通知中心
   - name: invitations
     description: 团队成员邮件邀请、撤销与接受邀请
+  - name: audit
+    description: 平台审计日志检索、详情与 CSV 导出
 paths:
   /api/v1/auth/login:
     post:
@@ -503,7 +505,8 @@ paths:
       summary: 创建团队成员邀请
       description: |
         创建 7 天有效的待接受邀请。响应一次性返回 inviteToken（仅本次响应返回，数据库仅保存 SHA-256 哈希）；
-        邀请实际发送（邮件集成）由 P2 后续接入，当前由调用方通过安全渠道转交邀请链接。
+        服务端启用 SMTP 邮件时自动发送邀请邮件，响应中的 emailDelivery 返回 SENT/FAILED/DISABLED。
+        邀请链接令牌位于 URL fragment（#token=），不会随请求或 Referer 发送到服务端。
       security:
         - bearerAuth: []
       requestBody:
@@ -629,6 +632,139 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: 邀请已过期、已撤销或已被使用，或邮箱已被使用（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/audit-logs/search:
+    post:
+      tags: [audit]
+      operationId: searchAuditLogs
+      summary: 检索审计日志
+      description: |
+        按租户、动作前缀、资源类型、操作人邮箱、时间范围与关键字分页检索审计日志。
+        `audit:read` 权限调用方可查看全部租户；非平台管理员只能查看自己所属租户。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditLogSearchRequest'
+      responses:
+        '200':
+          description: 审计日志分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPageResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 audit:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/audit-logs/export:
+    post:
+      tags: [audit]
+      operationId: exportAuditLogs
+      summary: 导出审计日志 CSV
+      description: |
+        使用与检索相同的筛选条件导出 UTF-8 CSV（最多 10000 条，按时间倒序）。
+        CSV 单元格已做公式注入防护；响应带 Content-Disposition 附件文件名。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditLogSearchRequest'
+      responses:
+        '200':
+          description: UTF-8 CSV 文件
+          headers:
+            Content-Disposition:
+              description: 附件文件名（audit-logs-*.csv）
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: 参数校验失败或导出条数超过上限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 audit:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/audit-logs/{id}:
+    get:
+      tags: [audit]
+      operationId: getAuditLog
+      summary: 审计日志详情
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^aud_[1-9][0-9]*$'
+      responses:
+        '200':
+          description: 审计日志详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogResult'
+        '400':
+          description: 标识格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 audit:read 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 审计日志不存在
           content:
             application/json:
               schema:
@@ -1738,13 +1874,17 @@ components:
           enum: [TENANT_ADMIN, DISPATCHER, VIEWER]
     CreateTeamInvitationResponse:
       type: object
-      required: [invitation, inviteToken]
+      required: [invitation, inviteToken, emailDelivery]
       properties:
         invitation:
           $ref: '#/components/schemas/TeamInvitation'
         inviteToken:
           type: string
-          description: 一次性邀请令牌，仅本次创建响应返回；请通过安全渠道转交受邀人。
+          description: 一次性邀请令牌，仅本次创建响应返回；请通过安全渠道转交受邀人。即使邮件发送成功也仅在此响应返回一次。
+        emailDelivery:
+          type: string
+          enum: [SENT, FAILED, DISABLED]
+          description: 邀请邮件发送结果；DISABLED 表示当前环境未启用真实邮件发送，请复制邀请链接手动转交。
     CreateTeamInvitationResult:
       type: object
       required: [code, message, data, traceId]
@@ -1793,6 +1933,138 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/AcceptInvitationResponse'
+        traceId:
+          type: string
+    AuditLogSearchRequest:
+      type: object
+      properties:
+        tenantId:
+          type: string
+          pattern: '^tn_[1-9][0-9]*$'
+          description: 租户公开标识（如 tn_1）；非平台管理员只能查询自己所属租户。
+        actionPrefix:
+          type: string
+          maxLength: 64
+          description: 动作前缀，例如 login. 或 team.invitation.
+        resourceType:
+          type: string
+          maxLength: 64
+        actor:
+          type: string
+          format: email
+          maxLength: 254
+          description: 操作人邮箱（精确匹配）
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        q:
+          type: string
+          maxLength: 200
+          description: 关键字，匹配 action/resource/traceId/操作人/detail 文本
+        page:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          default: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    AuditLogEntry:
+      type: object
+      required: [id, action, result, detail, createdAt]
+      properties:
+        id:
+          type: string
+          example: aud_1
+        tenantId:
+          type: string
+          nullable: true
+          example: tn_1
+        tenantCode:
+          type: string
+          nullable: true
+          example: demo
+        tenantName:
+          type: string
+          nullable: true
+          example: 云途航空
+        actorId:
+          type: string
+          nullable: true
+          example: usr_2
+        actorEmail:
+          type: string
+          nullable: true
+          example: admin@demo.aero
+        actorName:
+          type: string
+          nullable: true
+          example: 张运营
+        action:
+          type: string
+          example: login.success
+        resourceType:
+          type: string
+          nullable: true
+          example: user
+        resourceId:
+          type: string
+          nullable: true
+          example: usr_2
+        result:
+          type: string
+          enum: [SUCCESS, FAILURE]
+        traceId:
+          type: string
+          nullable: true
+        detail:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+    AuditLogPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    AuditLogPageResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AuditLogPage'
+        traceId:
+          type: string
+    AuditLogResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AuditLogEntry'
         traceId:
           type: string
     Subscription:
