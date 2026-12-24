@@ -11,6 +11,7 @@ import { NavdataPage } from '@/pages/NavdataPage';
 import { NewPlanPage } from '@/pages/NewPlanPage';
 import { PlanDetailPage } from '@/pages/PlanDetailPage';
 import { PlansPage } from '@/pages/PlansPage';
+import { SsoCallbackPage } from '@/pages/SsoCallbackPage';
 import { SubscriptionPage } from '@/pages/SubscriptionPage';
 import { TeamPage } from '@/pages/TeamPage';
 import { WorkspacePage } from '@/pages/WorkspacePage';
@@ -82,6 +83,7 @@ export function App(): JSX.Element {
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
       <Route path="/accept-invite" element={<AcceptInvitationPage />} />
+      <Route path="/sso/callback" element={<SsoCallbackPage />} />
       <Route
         element={
           <ProtectedRoute>

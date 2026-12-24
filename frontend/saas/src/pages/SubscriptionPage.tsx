@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   CalendarRange,
   CheckCircle2,
@@ -15,10 +16,17 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  createSubscriptionOrder,
   getSubscription,
+  listSubscriptionOrders,
+  listSubscriptionPlans,
   listSubscriptionUsage,
+  paySubscriptionOrder,
+  type SubscriptionOrder,
+  type SubscriptionPlan,
   type UsageRecord,
 } from '@aerotally/api-client';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Pill } from '@/components/StatusBadge';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -28,6 +36,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { resolveApiError } from '@/lib/api-error';
 import { formatDateUtc, formatUtc } from '@/lib/format';
+import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 
 const FEATURE_LABELS: Record<string, string> = {
@@ -60,6 +69,20 @@ function actionLabel(action: string): string {
   }
 }
 
+function formatPrice(cents: number): string {
+  if (cents === 0) return '免费';
+  return `¥${(cents / 100).toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function OrderStatusPill({ status }: { status: SubscriptionOrder['status'] }): JSX.Element {
+  if (status === 'PAID') return <Pill tone="success">已支付</Pill>;
+  if (status === 'PENDING') return <Pill tone="warning">待支付</Pill>;
+  return <Pill tone="neutral">已取消</Pill>;
+}
+
 function UsageStatusPill({ status }: { status: UsageRecord['status'] }): JSX.Element {
   return status === 'REFUNDED' ? (
     <Pill tone="warning">已退还</Pill>
@@ -77,6 +100,10 @@ export function SubscriptionPage(): JSX.Element {
   const [to, setTo] = useState(defaultTo);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
+  const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const canManage = usePermission('subscription:manage');
 
   const subscriptionQuery = useQuery({
     queryKey: ['subscription'],
@@ -101,6 +128,59 @@ export function SubscriptionPage(): JSX.Element {
     },
     placeholderData: (previous) => previous,
   });
+
+  const plansQuery = useQuery({
+    queryKey: ['subscription-plans'],
+    queryFn: async () => {
+      const response = await listSubscriptionPlans();
+      return response.data?.items ?? [];
+    },
+  });
+
+  const ordersQuery = useQuery({
+    queryKey: ['subscription', 'orders'],
+    queryFn: async () => {
+      const response = await listSubscriptionOrders();
+      return response.data?.items ?? [];
+    },
+    enabled: canManage,
+  });
+
+  const createOrderMutation = useMutation({
+    mutationFn: (planCode: string) => createSubscriptionOrder({ planCode }),
+  });
+  const payOrderMutation = useMutation({
+    mutationFn: (orderNo: string) => paySubscriptionOrder(orderNo),
+  });
+  const demoPayPending = createOrderMutation.isPending || payOrderMutation.isPending;
+
+  const onConfirmDemoPay = async () => {
+    if (!pendingPlan) return;
+    setOrderError(null);
+    try {
+      const created = await createOrderMutation.mutateAsync(pendingPlan.code);
+      const order = created.data;
+      if (!order) {
+        throw new Error('订单创建响应为空');
+      }
+      const paid = await payOrderMutation.mutateAsync(order.orderNo);
+      if (!paid.data) {
+        throw new Error('支付确认响应为空');
+      }
+      toast.success(`已切换至「${paid.data.planName}」（演示支付）`);
+      setPendingPlan(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['subscription'] }),
+        queryClient.invalidateQueries({ queryKey: ['subscription-plans'] }),
+        queryClient.invalidateQueries({ queryKey: ['workspace'] }),
+      ]);
+    } catch (error) {
+      const message = resolveApiError(error, '演示支付失败，请稍后重试');
+      setOrderError(message);
+      setPendingPlan(null);
+      toast.error(message);
+    }
+  };
 
   const subscription = subscriptionQuery.data;
   const usage = usageQuery.data;
@@ -329,7 +409,7 @@ export function SubscriptionPage(): JSX.Element {
                     ))}
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    套餐升级与配额调整由平台管理员在管理后台操作；如需临时提升额度请联系平台管理员调整订阅。
+                    租户管理员可在套餐目录通过演示订单切换套餐；演示环境不接入真实支付渠道。如需临时调整额度请联系平台管理员。
                   </p>
                 </>
               )}
@@ -343,6 +423,131 @@ export function SubscriptionPage(): JSX.Element {
           </CardContent>
         </Card>
       )}
+
+      <Card className="w-full">
+        <CardHeader className="p-5 pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <CreditCard className="h-4 w-4 text-muted-foreground" aria-hidden />
+            套餐目录（演示支付）
+          </CardTitle>
+          <CardDescription className="mt-1 text-xs">
+            由租户管理员创建演示订单并模拟支付成功，立即切换当前租户套餐；本系统不接入真实支付渠道。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 p-5 pt-0">
+          {orderError ? <Alert variant="destructive">{orderError}</Alert> : null}
+          {plansQuery.isLoading ? (
+            <div className="grid gap-3 md:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <div key={index} className="h-44 animate-pulse rounded-md bg-secondary/60" />
+              ))}
+            </div>
+          ) : plansQuery.isError ? (
+            <div className="flex flex-col items-center gap-3 py-8 text-center">
+              <p className="text-sm text-destructive">
+                {resolveApiError(plansQuery.error, '加载套餐目录失败')}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => void plansQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                重试
+              </Button>
+            </div>
+          ) : (plansQuery.data ?? []).length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">暂无可选套餐。</p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-3">
+              {(plansQuery.data ?? []).map((plan) => {
+                const current = subscription?.planCode === plan.code;
+                const enabled = Object.entries(plan.features).filter(([, value]) => value);
+                return (
+                  <div
+                    key={plan.code}
+                    className={cn(
+                      'flex flex-col gap-3 rounded-md border p-4',
+                      current ? 'border-primary bg-primary/5' : 'border-border',
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-medium">{plan.name}</p>
+                      {current ? <Pill tone="success">当前套餐</Pill> : null}
+                    </div>
+                    <p className="text-xl font-semibold tabular-nums tracking-tight">
+                      {formatPrice(plan.priceCents)}
+                      <span className="ml-1 text-xs font-normal text-muted-foreground">/ 月</span>
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      月度计算配额 {plan.calcQuotaMonthly.toLocaleString('en-US')} 次
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {enabled.map(([key]) => (
+                        <span
+                          key={key}
+                          className="rounded-full border border-border bg-secondary/50 px-2 py-0.5 text-[11px] text-muted-foreground"
+                        >
+                          {FEATURE_LABELS[key] ?? key}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-auto pt-1">
+                      {canManage ? (
+                        <Button
+                          size="sm"
+                          variant={current ? 'outline' : 'default'}
+                          className="w-full"
+                          disabled={current || demoPayPending}
+                          onClick={() => {
+                            setOrderError(null);
+                            setPendingPlan(plan);
+                          }}
+                        >
+                          {current ? '当前套餐' : '选择并演示支付'}
+                        </Button>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">需订阅管理权限才能切换套餐。</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {canManage && (ordersQuery.data ?? []).length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">最近订单</p>
+              <div className="overflow-x-auto rounded-md border border-border">
+                <table className="w-full min-w-[680px] text-sm">
+                  <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">订单号</th>
+                      <th className="px-4 py-2.5 font-medium">套餐</th>
+                      <th className="px-4 py-2.5 text-right font-medium">金额</th>
+                      <th className="px-4 py-2.5 font-medium">状态</th>
+                      <th className="px-4 py-2.5 font-medium">创建时间（UTC）</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(ordersQuery.data ?? []).slice(0, 5).map((order) => (
+                      <tr key={order.orderNo} className="border-t border-border/70">
+                        <td className="px-4 py-2.5 font-mono text-xs">{order.orderNo}</td>
+                        <td className="px-4 py-2.5">{order.planName}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">
+                          {formatPrice(order.amountCents)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <OrderStatusPill status={order.status} />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums">
+                          {formatUtc(order.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card className="w-full">
         <CardHeader className="p-5 pb-3">
@@ -520,6 +725,22 @@ export function SubscriptionPage(): JSX.Element {
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(pendingPlan)}
+        title="确认演示支付"
+        description={
+          pendingPlan
+            ? `将以演示支付方式切换至「${pendingPlan.name}」，订单金额 ${formatPrice(pendingPlan.priceCents)}，月度计算配额 ${pendingPlan.calcQuotaMonthly.toLocaleString('en-US')} 次。本系统不接入真实支付渠道，确认后立即生效。`
+            : ''
+        }
+        confirmLabel="确认支付（演示）"
+        busy={demoPayPending}
+        onConfirm={() => void onConfirmDemoPay()}
+        onCancel={() => {
+          if (!demoPayPending) setPendingPlan(null);
+        }}
+      />
     </div>
   );
 }
