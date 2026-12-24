@@ -414,7 +414,7 @@ erDiagram
 | `GET /api/v1/workspace/summary` | iam 读本库配额；调用 flightplan `GET /internal/v1/tenant-plan-stats` 拿草稿/已计算计数和最近 5 条计划。对端超时 300ms 时只返回用量，计划列表为空 |
 | `GET /api/v1/admin/dashboard/summary`、`GET /api/v1/monitor/**` | iam 读租户与配额；flightplan `GET /internal/v1/ops/calc-stats`；aero-info `GET /internal/v1/ops/sync-runs`；navdata `GET /internal/v1/ops/cycle`；再探测各服务 Actuator。任一依赖超时则该块为降级空值，不让整页 500 |
 
-M3 接入工作台聚合；M4 接入监控聚合：iam 以 `aerotally.monitor.timeout`（默认 500ms）调用三个 ops 接口并探测各服务 `/actuator/health`，任一依赖超时/异常只降级对应区块并在响应中返回 `degradedSections`/`degraded` 标记。P0 中 aero-info 同步记录为进程内有界内存记录（重启清空），API 调用统计以 `audit_log` 事件近似，二者持久化/请求级计数为 P1。
+M3 接入工作台聚合；M4 接入监控聚合：iam 以 `aerotally.monitor.timeout`（默认 500ms）调用三个 ops 接口并探测各服务 `/actuator/health`，任一依赖超时/异常只降级对应区块并在响应中返回 `degradedSections`/`degraded` 标记。aero-info 同步记录持久化于 `sync_run` 表（跨重启保留）；API 调用统计仍以 `audit_log` 事件近似，请求级计数为 P1。
 
 **AIRAC 暂存与发布**：P0 导入同步校验 JSON 样例，成功时仅把数据暂存于 `airac_import_job.payload` 并生成/更新 DRAFT 周期，不触碰机场/航路/航路点参考表；`publish` 在单事务内应用暂存数据、将旧 ACTIVE 周期置 EXPIRED 并把新周期置 ACTIVE。这样未发布周期不会影响计算上下文，失败导入也不会污染现有数据。CSV/ZIP 与异步大文件导入为 P1。
 
