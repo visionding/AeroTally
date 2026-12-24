@@ -23,6 +23,10 @@ spring:
   jackson:
     default-property-inclusion: non_null
     time-zone: UTC
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 22MB
   cloud:
     nacos:
       server-addr: ${NACOS_ADDR:127.0.0.1:8848}
