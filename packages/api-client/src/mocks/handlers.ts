@@ -9,6 +9,10 @@ import type {
   MeResponse,
   MeResult,
   MessageResult,
+  Notification,
+  TeamInvitation,
+  TeamInvitationRoleCode,
+  TeamInvitationStatus,
   SelectTenantRequest,
   TenantOption,
   TenantRef,
@@ -356,6 +360,110 @@ const mockTeamMembers: MockTeamMember[] = [
   },
 ];
 let mockTeamMemberCounter = 5;
+
+interface MockTeamInvitation {
+  id: string;
+  tenantCode: string;
+  email: string;
+  displayName: string;
+  roleCode: TeamInvitationRoleCode;
+  roleName: string;
+  status: TeamInvitationStatus;
+  expiresAt: string;
+  acceptedAt: string | null;
+  createdAt: string;
+  /** Mock-only plaintext token so the accept handler can match links; the real backend stores only a hash. */
+  token: string;
+}
+
+const mockTeamInvitations: MockTeamInvitation[] = [];
+let mockTeamInvitationCounter = 0;
+let mockInviteTokenSequence = 0;
+
+const MOCK_TENANTS: Record<string, TenantRef> = {
+  demo: { id: 'tn_1', code: 'demo', name: '云途航空', status: 'ACTIVE' },
+  north: { id: 'tn_2', code: 'north', name: '北域通航', status: 'ACTIVE' },
+};
+
+function generateMockInviteToken(): string {
+  mockInviteTokenSequence += 1;
+  return `atl_inv_${mockInviteTokenSequence}_${crypto.randomUUID().replace(/-/g, '')}`;
+}
+
+function effectiveInvitationStatus(item: MockTeamInvitation): TeamInvitationStatus {
+  if (item.status === 'PENDING' && new Date(item.expiresAt).getTime() <= Date.now()) {
+    return 'EXPIRED';
+  }
+  return item.status;
+}
+
+function toMockInvitation(item: MockTeamInvitation): TeamInvitation {
+  return {
+    id: item.id,
+    email: item.email,
+    displayName: item.displayName,
+    roleCode: item.roleCode,
+    roleName: item.roleName,
+    status: effectiveInvitationStatus(item),
+    expiresAt: item.expiresAt,
+    createdAt: item.createdAt,
+    acceptedAt: item.acceptedAt,
+  };
+}
+
+function findMockAccountByEmail(email: string): DemoAccount | undefined {
+  return accounts.find((item) => item.email.toLowerCase() === email.toLowerCase());
+}
+
+interface MockNotification extends Notification {
+  tenantCode: string;
+  userId: string;
+}
+
+const mockNotifications: MockNotification[] = [
+  {
+    id: 'ntf_1',
+    tenantCode: 'demo',
+    userId: 'usr_2',
+    type: 'PLAN_CALCULATED',
+    title: '飞行计划计算完成',
+    body: '计划 FP-20261223-001（ZSPD → ZBAA） 第 1 版计算完成',
+    resourceType: 'flight_plan',
+    resourceId: 'fp_1',
+    read: false,
+    createdAt: '2026-12-23T08:30:00Z',
+  },
+];
+let mockNotificationCounter = 1;
+
+function stripNotification(item: MockNotification): Notification {
+  const { tenantCode: _tenantCode, userId: _userId, ...rest } = item;
+  return rest;
+}
+
+function notifyPlanCalculated(
+  tenantCode: string,
+  plan: { id: string; planNo: string; input: { origin: string; destination: string } },
+  version: number,
+): void {
+  const createdAt = new Date().toISOString();
+  for (const member of mockTeamMembers) {
+    if (member.tenantCode !== tenantCode || member.status !== 'ACTIVE') continue;
+    mockNotificationCounter += 1;
+    mockNotifications.unshift({
+      id: `ntf_${mockNotificationCounter}`,
+      tenantCode,
+      userId: member.userId,
+      type: 'PLAN_CALCULATED',
+      title: '飞行计划计算完成',
+      body: `计划 ${plan.planNo}（${plan.input.origin} → ${plan.input.destination}） 第 ${version} 版计算完成`,
+      resourceType: 'flight_plan',
+      resourceId: plan.id,
+      read: false,
+      createdAt,
+    });
+  }
+}
 
 interface MockApiKey extends ApiKey {
   tenantCode: string;
@@ -1209,6 +1317,84 @@ export const handlers = [
     return HttpResponse.json<MessageResult>(ok({ message: '已退出登录' }));
   }),
 
+  http.post('*/api/v1/auth/accept-invitation', async ({ request }) => {
+    const body = (await request.json().catch(() => null)) as
+      | { token?: string; password?: string }
+      | null;
+    const token = (body?.token ?? '').trim();
+    const password = body?.password ?? '';
+    const issues: MockValidationIssue[] = [];
+    if (token.length < 16 || token.length > 200) {
+      issues.push({ field: 'token', message: '邀请令牌无效' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      issues.push({ field: 'password', message: '密码长度需为 8–128 个字符' });
+    } else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      issues.push({ field: 'password', message: '密码需同时包含字母与数字' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    const invitation = mockTeamInvitations.find((item) => item.token === token);
+    if (!invitation) return error(404, 'NOT_FOUND', '邀请不存在或已失效');
+    const effective = effectiveInvitationStatus(invitation);
+    if (effective !== 'PENDING') {
+      if (effective === 'EXPIRED' && invitation.status === 'PENDING') {
+        invitation.status = 'EXPIRED';
+      }
+      if (effective === 'ACCEPTED') return error(409, 'CONFLICT', '邀请已被使用');
+      if (effective === 'REVOKED') return error(409, 'CONFLICT', '邀请已被撤销');
+      return error(409, 'CONFLICT', '邀请已过期');
+    }
+    if (
+      findMockAccountByEmail(invitation.email) ||
+      mockTeamMembers.some((item) => item.email.toLowerCase() === invitation.email.toLowerCase())
+    ) {
+      return error(409, 'CONFLICT', '该邮箱已被使用', [
+        { field: 'email', message: '该邮箱已被使用' },
+      ]);
+    }
+    const role = TENANT_ROLES.find((item) => item.code === invitation.roleCode) ?? TENANT_ROLES[2]!;
+    const tenant = MOCK_TENANTS[invitation.tenantCode] ?? MOCK_TENANTS.demo!;
+    const acceptedAt = new Date().toISOString();
+    mockTeamMemberCounter += 1;
+    const sequence = mockTeamMemberCounter;
+    const userId = `usr_${100 + sequence}`;
+    mockTeamMembers.push({
+      id: `tm_${sequence}`,
+      tenantCode: invitation.tenantCode,
+      userId,
+      email: invitation.email,
+      displayName: invitation.displayName,
+      roleCode: role.code,
+      roleName: role.name,
+      status: 'ACTIVE',
+      joinedAt: acceptedAt,
+    });
+    accounts.push({
+      email: invitation.email,
+      password,
+      accessToken: `mock-access-${userId}`,
+      user: {
+        id: userId,
+        email: invitation.email,
+        displayName: invitation.displayName,
+        platformAdmin: false,
+      },
+      tenant,
+      roles: [role.code],
+      permissions: role.permissions,
+      memberships: [],
+    });
+    invitation.status = 'ACCEPTED';
+    invitation.acceptedAt = acceptedAt;
+    return HttpResponse.json(
+      ok({
+        email: invitation.email,
+        tenantCode: invitation.tenantCode,
+        message: '邀请已接受，请使用新密码登录',
+      }),
+    );
+  }),
+
   http.get('*/api/v1/me', ({ request }) => {
     const found = findByAccessToken(bearer(request));
     if (!found) {
@@ -1351,6 +1537,107 @@ export const handlers = [
     member.roleName = role.name;
     member.status = newStatus;
     return HttpResponse.json(ok(toMockTeamMember(member)));
+  }),
+
+  http.get('*/api/v1/team/invitations', ({ request }) => {
+    const auth = authenticate(request, 'team:read');
+    if (!isActor(auth)) return auth;
+    const items = mockTeamInvitations
+      .filter((item) => item.tenantCode === auth.tenantCode)
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return b.createdAt.localeCompare(a.createdAt);
+        return Number(b.id.slice(4)) - Number(a.id.slice(4));
+      })
+      .map(toMockInvitation);
+    return HttpResponse.json(ok({ items }));
+  }),
+
+  http.post('*/api/v1/team/invitations', async ({ request }) => {
+    const auth = authenticate(request, 'team:manage');
+    if (!isActor(auth)) return auth;
+    const body = (await request.json().catch(() => null)) as
+      | { email?: string; displayName?: string; roleCode?: string }
+      | null;
+    if (!body) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'request', message: '请求体不能为空' },
+      ]);
+    }
+    const email = (body.email ?? '').trim().toLowerCase();
+    const displayName = (body.displayName ?? '').trim();
+    const roleCode = (body.roleCode ?? '').trim().toUpperCase();
+    const issues: MockValidationIssue[] = [];
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      issues.push({ field: 'email', message: '邮箱格式无效' });
+    }
+    if (!displayName || displayName.length > 100) {
+      issues.push({ field: 'displayName', message: '姓名必填且不超过 100 个字符' });
+    }
+    const role = TENANT_ROLES.find((item) => item.code === roleCode);
+    if (!role) {
+      issues.push({ field: 'roleCode', message: '角色不存在' });
+    }
+    if (issues.length > 0) return validationError(issues);
+    if (
+      findMockAccountByEmail(email) ||
+      mockTeamMembers.some((item) => item.email.toLowerCase() === email)
+    ) {
+      return error(409, 'CONFLICT', '该邮箱已被使用', [
+        { field: 'email', message: '该邮箱已被使用' },
+      ]);
+    }
+    if (
+      mockTeamInvitations.some(
+        (item) =>
+          item.tenantCode === auth.tenantCode &&
+          item.email === email &&
+          effectiveInvitationStatus(item) === 'PENDING',
+      )
+    ) {
+      return error(409, 'CONFLICT', '该邮箱已有待接受的邀请', [
+        { field: 'email', message: '该邮箱已有待接受的邀请' },
+      ]);
+    }
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    mockTeamInvitationCounter += 1;
+    const token = generateMockInviteToken();
+    const invitation: MockTeamInvitation = {
+      id: `inv_${mockTeamInvitationCounter}`,
+      tenantCode: auth.tenantCode,
+      email,
+      displayName,
+      roleCode: role!.code as TeamInvitationRoleCode,
+      roleName: role!.name,
+      status: 'PENDING',
+      expiresAt,
+      acceptedAt: null,
+      createdAt,
+      token,
+    };
+    mockTeamInvitations.push(invitation);
+    return HttpResponse.json(
+      ok({ invitation: toMockInvitation(invitation), inviteToken: token }),
+    );
+  }),
+
+  http.post('*/api/v1/team/invitations/:id/revoke', ({ request, params }) => {
+    const auth = authenticate(request, 'team:manage');
+    if (!isActor(auth)) return auth;
+    const id = String(params.id ?? '');
+    const invitation = mockTeamInvitations.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === id,
+    );
+    if (!invitation) return error(404, 'NOT_FOUND', '邀请不存在');
+    const effective = effectiveInvitationStatus(invitation);
+    if (effective === 'EXPIRED') {
+      invitation.status = 'EXPIRED';
+      return error(409, 'CONFLICT', '邀请已过期');
+    }
+    if (effective !== 'PENDING') return error(409, 'CONFLICT', '仅待接受的邀请可以撤销');
+    invitation.status = 'REVOKED';
+    return HttpResponse.json(ok(toMockInvitation(invitation)));
   }),
 
   http.get('*/api/v1/subscription', ({ request }) => {
@@ -1813,6 +2100,9 @@ export const handlers = [
       });
     }
     mockPlans.push(plan);
+    if (shouldCalculate) {
+      notifyPlanCalculated(auth.tenantCode, plan, 1);
+    }
     const detail = toDetail(plan);
     if (ledgerKey) {
       idempotencyLedger.set(ledgerKey, {
@@ -1973,6 +2263,7 @@ export const handlers = [
       input: plan.input,
       result,
     });
+    notifyPlanCalculated(auth.tenantCode, plan, nextVersion);
     const detail = toDetail(plan);
     if (ledgerKey) {
       idempotencyLedger.set(ledgerKey, {
@@ -2253,6 +2544,63 @@ export const handlers = [
     return HttpResponse.json(ok(compare));
   }),
 
+  http.get('*/api/v1/notifications', ({ request }) => {
+    const auth = authenticate(request);
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const page = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
+    const size = Number.parseInt(url.searchParams.get('size') ?? '20', 10);
+    const unreadOnly = url.searchParams.get('unreadOnly') === 'true';
+    if (!Number.isInteger(page) || page < 1 || page > 10000) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'page', message: 'page 必须为 1–10000 的整数' },
+      ]);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return error(400, 'VALIDATION_ERROR', '参数校验失败', [
+        { field: 'size', message: 'size 必须为 1–100 的整数' },
+      ]);
+    }
+    const owned = mockNotifications
+      .filter((item) => item.tenantCode === auth.tenantCode && item.userId === auth.userId)
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return b.createdAt.localeCompare(a.createdAt);
+        return Number(b.id.slice(4)) - Number(a.id.slice(4));
+      });
+    const unreadCount = owned.filter((item) => !item.read).length;
+    const filtered = unreadOnly ? owned.filter((item) => !item.read) : owned;
+    const start = (page - 1) * size;
+    const items = filtered.slice(start, start + size).map(stripNotification);
+    return HttpResponse.json(ok({ items, page, size, total: filtered.length, unreadCount }));
+  }),
+
+  http.post('*/api/v1/notifications/read-all', ({ request }) => {
+    const auth = authenticate(request);
+    if (!isActor(auth)) return auth;
+    let updated = 0;
+    for (const item of mockNotifications) {
+      if (item.tenantCode === auth.tenantCode && item.userId === auth.userId && !item.read) {
+        item.read = true;
+        updated += 1;
+      }
+    }
+    return HttpResponse.json(ok({ updated }));
+  }),
+
+  http.patch('*/api/v1/notifications/:id/read', ({ request, params }) => {
+    const auth = authenticate(request);
+    if (!isActor(auth)) return auth;
+    const item = mockNotifications.find(
+      (entry) =>
+        entry.tenantCode === auth.tenantCode &&
+        entry.userId === auth.userId &&
+        entry.id === String(params.id ?? ''),
+    );
+    if (!item) return error(404, 'NOT_FOUND', '通知不存在');
+    item.read = true;
+    return HttpResponse.json(ok(stripNotification(item)));
+  }),
+
   http.get('*/api/v1/api-keys', ({ request }) => {
     const auth = authenticate(request, 'developer:manage');
     if (!isActor(auth)) return auth;
@@ -2400,6 +2748,24 @@ export const handlers = [
     if (body.status !== undefined) webhook.status = body.status;
     webhook.updatedAt = new Date().toISOString();
     return HttpResponse.json(ok(stripTenant(webhook)));
+  }),
+
+  http.post('*/api/v1/webhooks/:id/test', ({ request, params }) => {
+    const auth = authenticate(request, 'developer:manage');
+    if (!isActor(auth)) return auth;
+    const webhook = mockWebhooks.find(
+      (item) => item.tenantCode === auth.tenantCode && item.id === String(params.id ?? ''),
+    );
+    if (!webhook) return error(404, 'NOT_FOUND', 'Webhook 不存在');
+    return HttpResponse.json(
+      ok({
+        delivered: true,
+        event: 'webhook.test',
+        deliveryId: `test-${randomHex(8)}`,
+        httpStatus: 200,
+        message: '测试事件已送达',
+      }),
+    );
   }),
 
   http.delete('*/api/v1/webhooks/:id', ({ request, params }) => {
