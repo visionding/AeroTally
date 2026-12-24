@@ -76,7 +76,7 @@ class IamMonitorApiTest {
 
     private void stubAllAvailable() {
         lenient().when(opsClient.fetchCalcStats(any(), any())).thenReturn(new CalcStatsData(
-                FIXED.minusHours(24), FIXED, 2, 1, 0.3333, 420,
+                FIXED.minusHours(24), FIXED, 3, 1, 2, 1, 0.3333, 420,
                 List.of(new CalcFailureData("fp_1", "FP-1", "VALIDATION_ERROR", "bad", "trace-9", FIXED)), true));
         lenient().when(opsClient.fetchSyncRuns(anyInt())).thenReturn(new SyncRunsData(List.of(
                 new SyncJobData("sr_1", "WEATHER", "MOCK", "SUCCESS", FIXED, FIXED.minusSeconds(1), FIXED,
@@ -191,8 +191,8 @@ class IamMonitorApiTest {
 
         mockMvc.perform(get("/api/v1/monitor/calc-tasks").with(monitorJwt()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.queued").value(0))
-                .andExpect(jsonPath("$.data.running").value(0))
+                .andExpect(jsonPath("$.data.queued").value(3))
+                .andExpect(jsonPath("$.data.running").value(1))
                 .andExpect(jsonPath("$.data.succeeded").value(2))
                 .andExpect(jsonPath("$.data.failed").value(1))
                 .andExpect(jsonPath("$.data.failures.length()").value(1))
@@ -229,6 +229,8 @@ class IamMonitorApiTest {
 
         mockMvc.perform(get("/api/v1/monitor/calc-tasks").with(monitorJwt()))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.queued").value(0))
+                .andExpect(jsonPath("$.data.running").value(0))
                 .andExpect(jsonPath("$.data.succeeded").value(0))
                 .andExpect(jsonPath("$.data.failed").value(0))
                 .andExpect(jsonPath("$.data.failures.length()").value(0))

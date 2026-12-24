@@ -53,6 +53,8 @@ public class MonitorOpsClient {
             return new CalcStatsData(
                     data.from() == null ? from : data.from(),
                     data.to() == null ? to : data.to(),
+                    intValue(data.queued()),
+                    intValue(data.running()),
                     intValue(data.succeeded()),
                     intValue(data.failed()),
                     data.failureRate() == null ? 0.0 : data.failureRate(),
@@ -122,11 +124,11 @@ public class MonitorOpsClient {
                                   String traceId, OffsetDateTime occurredAt) {
     }
 
-    public record CalcStatsData(OffsetDateTime from, OffsetDateTime to, int succeeded, int failed,
-                                double failureRate, int p95DurationMs, List<CalcFailureData> failures,
-                                boolean available) {
+    public record CalcStatsData(OffsetDateTime from, OffsetDateTime to, int queued, int running,
+                                int succeeded, int failed, double failureRate, int p95DurationMs,
+                                List<CalcFailureData> failures, boolean available) {
         public static CalcStatsData unavailable(OffsetDateTime from, OffsetDateTime to) {
-            return new CalcStatsData(from, to, 0, 0, 0.0, 0, List.of(), false);
+            return new CalcStatsData(from, to, 0, 0, 0, 0, 0.0, 0, List.of(), false);
         }
     }
 
@@ -159,8 +161,9 @@ public class MonitorOpsClient {
                                   String traceId, OffsetDateTime occurredAt) {
     }
 
-    private record CalcStatsDto(OffsetDateTime from, OffsetDateTime to, Integer succeeded, Integer failed,
-                                Double failureRate, Integer p95DurationMs, List<CalcFailureDto> failures) {
+    private record CalcStatsDto(OffsetDateTime from, OffsetDateTime to, Integer queued, Integer running,
+                                Integer succeeded, Integer failed, Double failureRate, Integer p95DurationMs,
+                                List<CalcFailureDto> failures) {
     }
 
     private record SyncRunDto(String id, String dataset, String provider, String status,
