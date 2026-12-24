@@ -65,6 +65,7 @@ public class SecurityConfig {
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
                                 "/.well-known/jwks.json",
                                 "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/select-tenant",
+                                "/api/v1/auth/accept-invitation",
                                 "/internal/v1/api-keys/exchange"
                         ).permitAll()
                         .anyRequest().authenticated())
