@@ -8,6 +8,7 @@ import com.aerotally.aeroinfo.weather.WeatherProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -18,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "aerotally.aero-info.faa-notam.client-id=test-client-id",
         "aerotally.aero-info.faa-notam.client-secret=test-client-secret"
 })
+@ActiveProfiles("memory")
 class AeroInfoProviderWiringTest {
 
     @Autowired

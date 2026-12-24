@@ -10,6 +10,10 @@ import com.aerotally.aeroinfo.weather.WeatherObservation;
 import com.aerotally.aeroinfo.weather.WeatherProvider;
 import com.aerotally.aeroinfo.weather.WindObservation;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -59,7 +63,14 @@ class AeroInfoInternalControllerTest {
                 return "FAA_NOTAM";
             }
         };
-        SyncRunTracker tracker = new SyncRunTracker();
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:aero_info_controller_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+                "sa", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("DROP TABLE IF EXISTS sync_run");
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration-h2/V1__sync_run.sql"))
+                .execute(dataSource);
+        SyncRunTracker tracker = new SyncRunTracker(jdbc);
         AeroInfoInternalController controller = new AeroInfoInternalController(weather, notams, tracker);
         AeroBriefingRequest request = new AeroBriefingRequest();
         request.setStations(List.of("ZSPD"));
