@@ -821,9 +821,19 @@ paths:
     post:
       tags: [airac]
       operationId: createAiracImport
-      summary: 上传 AIRAC 样例文件（JSON）并校验
+      summary: 上传 AIRAC 数据文件（JSON 或 ZIP）并校验
       description: |
-        同步解析并校验 JSON 样例（20MB 以内），成功时创建/更新 DRAFT 周期并暂存数据，失败时返回前 20 条错误。
+        同步解析并校验导入数据（文件 20MB 以内），成功时创建/更新 DRAFT 周期并暂存数据，失败时返回前 20 条错误。
+        支持两种格式：
+        - `.json` 单文件：顶层对象包含 `airports`、`waypoints`、`airways` 数组（至少一项非空）；
+        - `.zip`：内含 `data.json`（格式同单文件 JSON），或 UTF-8 CSV 文件（首行为表头）：
+          `airports.csv`（icao,iata,name,city,country,lat,lon,elevationFt,tz）、
+          `waypoints.csv`（ident,lat,lon,type,region）、
+          `airways.csv`（designator,type,lowerFt,upperFt）、
+          可选 `runways.csv`（airportIcao,designator,lengthM,headingDeg,surface,ils）与
+          `airway_segments.csv`（airwayDesignator,seq,fromIdent,toIdent,distanceNm,routeType）。
+          CSV 可选列留空时使用默认值；ZIP 解压后总大小同样不超过 20MB。
+        校验失败时记录 FAILED 任务且不生成 DRAFT 周期；CSV 错误的 field 形如 `airports.csv[2].icao`（row 为逻辑行号）。
         仅当校验全部通过时才生成 DRAFT 周期；发布时才会将暂存数据写入参考数据表。
       security:
         - bearerAuth: []

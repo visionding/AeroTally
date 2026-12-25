@@ -2429,6 +2429,18 @@ interface ParsedAiracContent {
   failed: number;
 }
 
+const AIRPORT_CSV_COLUMNS = ['icao', 'iata', 'name', 'city', 'country', 'lat', 'lon', 'elevationFt', 'tz'];
+const AIRPORT_CSV_REQUIRED = ['icao', 'name', 'city', 'country', 'lat', 'lon', 'elevationFt'];
+const RUNWAY_CSV_COLUMNS = ['airportIcao', 'designator', 'lengthM', 'headingDeg', 'surface', 'ils'];
+const RUNWAY_CSV_REQUIRED = ['airportIcao', 'designator', 'lengthM'];
+const WAYPOINT_CSV_COLUMNS = ['ident', 'lat', 'lon', 'type', 'region'];
+const WAYPOINT_CSV_REQUIRED = ['ident', 'lat', 'lon'];
+const AIRWAY_CSV_COLUMNS = ['designator', 'type', 'lowerFt', 'upperFt'];
+const AIRWAY_CSV_REQUIRED = ['designator'];
+const SEGMENT_CSV_COLUMNS = ['airwayDesignator', 'seq', 'fromIdent', 'toIdent', 'distanceNm', 'routeType'];
+const SEGMENT_CSV_REQUIRED = ['airwayDesignator', 'seq', 'fromIdent', 'toIdent', 'distanceNm'];
+const CSV_FILE_NAMES = ['airports.csv', 'runways.csv', 'waypoints.csv', 'airways.csv', 'airway_segments.csv'];
+
 function parseAiracJson(text: string): ParsedAiracContent {
   let parsed: unknown;
   try {
@@ -2544,6 +2556,604 @@ function parseAiracJson(text: string): ParsedAiracContent {
     return { errors, processed, failed };
   }
   return { payload, errors: [], processed, failed: 0 };
+}
+
+interface MockCsvRecord {
+  row: number;
+  data: Record<string, string>;
+}
+
+interface MockCsvLine {
+  number: number;
+  cells: string[];
+}
+
+function parseCsvText(text: string): MockCsvLine[] {
+  const lines: MockCsvLine[] = [];
+  let cells: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  let rowStarted = false;
+  let rowNumber = 1;
+  let index = 0;
+  while (index < text.length) {
+    const ch = text.charAt(index);
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text.charAt(index + 1) === '"') {
+          cell += '"';
+          index += 2;
+        } else {
+          inQuotes = false;
+          index += 1;
+        }
+      } else {
+        cell += ch;
+        index += 1;
+      }
+    } else if (ch === '"' && cell.length === 0) {
+      inQuotes = true;
+      rowStarted = true;
+      index += 1;
+    } else if (ch === ',') {
+      cells.push(cell);
+      cell = '';
+      rowStarted = true;
+      index += 1;
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text.charAt(index + 1) === '\n') {
+        index += 1;
+      }
+      index += 1;
+      if (rowStarted || cells.length > 0 || cell.length > 0) {
+        cells.push(cell);
+        lines.push({ number: rowNumber, cells });
+      }
+      cells = [];
+      cell = '';
+      rowStarted = false;
+      rowNumber += 1;
+    } else {
+      cell += ch;
+      rowStarted = true;
+      index += 1;
+    }
+  }
+  if (inQuotes) {
+    throw new Error(`CSV 引号未闭合（第 ${rowNumber} 行）`);
+  }
+  if (rowStarted || cells.length > 0 || cell.length > 0) {
+    cells.push(cell);
+    lines.push({ number: rowNumber, cells });
+  }
+  return lines;
+}
+
+function readMockCsv(
+  content: Uint8Array,
+  fileName: string,
+  columns: string[],
+  required: string[],
+  pushError: (row: number, field: string, message: string) => void,
+): MockCsvRecord[] | null {
+  let text = new TextDecoder().decode(content);
+  if (text.charCodeAt(0) === 0xfeff) {
+    text = text.slice(1);
+  }
+  let lines: MockCsvLine[];
+  try {
+    lines = parseCsvText(text);
+  } catch (error) {
+    pushError(1, fileName, error instanceof Error ? error.message : 'CSV 解析失败');
+    return null;
+  }
+  if (lines.length === 0) {
+    pushError(1, fileName, 'CSV 文件为空');
+    return null;
+  }
+  const header = lines[0];
+  const canonicalByLower = new Map(columns.map((column) => [column.toLowerCase(), column]));
+  const indexByField = new Map<string, number>();
+  const unknown: string[] = [];
+  header.cells.forEach((rawHeader, index) => {
+    const trimmed = rawHeader.trim();
+    if (!trimmed) return;
+    const canonical = canonicalByLower.get(trimmed.toLowerCase());
+    if (!canonical) {
+      unknown.push(trimmed);
+    } else if (indexByField.has(canonical)) {
+      pushError(header.number, `${fileName}.${canonical}`, `列重复：${canonical}`);
+    } else {
+      indexByField.set(canonical, index);
+    }
+  });
+  if (unknown.length > 0) {
+    pushError(header.number, fileName, `存在未知列：${unknown.join('、')}`);
+    return null;
+  }
+  const missing = required.filter((field) => !indexByField.has(field));
+  if (missing.length > 0) {
+    pushError(header.number, fileName, `缺少必需列：${missing.join('、')}`);
+    return null;
+  }
+  const records: MockCsvRecord[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.cells.every((value) => value.trim() === '')) continue;
+    const data: Record<string, string> = {};
+    indexByField.forEach((columnIndex, field) => {
+      data[field] = (line.cells[columnIndex] ?? '').trim();
+    });
+    records.push({ row: line.number, data });
+  }
+  return records;
+}
+
+function parseAirportCsvFields(data: Record<string, string>): AirportUpsertRequest {
+  const toNumber = (value: string | undefined): number => {
+    if (value === undefined || value === '') return Number.NaN;
+    return Number(value);
+  };
+  return {
+    icao: data.icao ?? '',
+    ...(data.iata ? { iata: data.iata } : {}),
+    name: data.name ?? '',
+    city: data.city ?? '',
+    country: data.country ?? '',
+    lat: toNumber(data.lat),
+    lon: toNumber(data.lon),
+    elevationFt: toNumber(data.elevationFt),
+    ...(data.tz ? { tz: data.tz } : {}),
+    runways: [],
+  };
+}
+
+function parseAiracCsv(files: Map<string, Uint8Array>): ParsedAiracContent {
+  const errors: AiracImportError[] = [];
+  const pushError = (row: number, field: string, message: string) => {
+    if (errors.length < 20) {
+      errors.push({ row, field, message });
+    }
+  };
+  let processed = 0;
+  let failed = 0;
+  const toNumber = (value: string | undefined): number => {
+    if (value === undefined || value === '') return Number.NaN;
+    return Number(value);
+  };
+  const toOptionalNumber = (value: string | undefined): number | undefined => {
+    if (value === undefined || value === '') return undefined;
+    return Number(value);
+  };
+  const toOptionalBool = (value: string | undefined): boolean | undefined => {
+    if (!value) return undefined;
+    if (value.toLowerCase() === 'true') return true;
+    if (value.toLowerCase() === 'false') return false;
+    return undefined;
+  };
+
+  const airports = new Map<string, AirportUpsertRequest>();
+  const airportCsv = files.get('airports.csv');
+  if (airportCsv) {
+    const records = readMockCsv(
+      airportCsv,
+      'airports.csv',
+      [...AIRPORT_CSV_COLUMNS],
+      AIRPORT_CSV_REQUIRED,
+      pushError,
+    );
+    if (!records) {
+      failed += 1;
+    } else {
+      const seen = new Set<string>();
+      for (const record of records) {
+        processed += 1;
+        const request = parseAirportCsvFields(record.data);
+        const issues = validateAirportRequest(request, true);
+        if (request.icao && seen.has(request.icao)) {
+          issues.push({ field: 'icao', message: `机场 ICAO 在文件中重复：${request.icao}` });
+        } else if (request.icao) {
+          seen.add(request.icao);
+        }
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(record.row, `airports.csv[${record.row}].${issue.field}`, issue.message),
+          );
+        } else if (request.icao) {
+          airports.set(request.icao, request);
+        }
+      }
+    }
+  }
+
+  const runwaysCsv = files.get('runways.csv');
+  if (runwaysCsv) {
+    if (!airportCsv) {
+      failed += 1;
+      pushError(1, 'runways.csv', 'runways.csv 需要与 airports.csv 一起提供');
+    } else {
+      const records = readMockCsv(
+        runwaysCsv,
+        'runways.csv',
+        [...RUNWAY_CSV_COLUMNS],
+        RUNWAY_CSV_REQUIRED,
+        pushError,
+      );
+      if (!records) {
+        failed += 1;
+      } else {
+        for (const record of records) {
+          processed += 1;
+          const data = record.data;
+          const airport = airports.get((data.airportIcao ?? '').trim().toUpperCase());
+          if (!airport) {
+            failed += 1;
+            pushError(
+              record.row,
+              `runways.csv[${record.row}].airportIcao`,
+              `机场不存在于 airports.csv：${data.airportIcao ?? ''}`,
+            );
+            continue;
+          }
+          const ils = toOptionalBool(data.ils);
+          const runway = {
+            designator: (data.designator ?? '').trim(),
+            lengthM: toNumber(data.lengthM),
+            ...(data.headingDeg ? { headingDeg: toOptionalNumber(data.headingDeg) as number } : {}),
+            ...(data.surface ? { surface: data.surface } : {}),
+            ils: ils ?? false,
+          };
+          const probe: AirportUpsertRequest = {
+            icao: airport.icao,
+            name: 'probe',
+            city: 'probe',
+            country: 'probe',
+            lat: 0,
+            lon: 0,
+            elevationFt: 0,
+            runways: [runway],
+          };
+          const issues = validateAirportRequest(probe, false).filter((issue) =>
+            issue.field.startsWith('runways'),
+          );
+          const existing = airport.runways ?? [];
+          if (existing.length >= 20) {
+            issues.push({ field: 'runways', message: '同一机场跑道数量不能超过 20' });
+          }
+          if (existing.some((item) => item.designator === runway.designator)) {
+            issues.push({
+              field: 'runways[0].designator',
+              message: `跑道编号不能重复：${runway.designator}`,
+            });
+          }
+          if (issues.length > 0) {
+            failed += 1;
+            issues.forEach((issue) =>
+              pushError(
+                record.row,
+                `runways.csv[${record.row}].${issue.field.replace(/^runways\[0\]\./, '')}`,
+                issue.message,
+              ),
+            );
+          } else {
+            airport.runways = [...existing, runway];
+          }
+        }
+      }
+    }
+  }
+
+  const waypoints: WaypointUpsertRequest[] = [];
+  const waypointsCsv = files.get('waypoints.csv');
+  if (waypointsCsv) {
+    const records = readMockCsv(
+      waypointsCsv,
+      'waypoints.csv',
+      [...WAYPOINT_CSV_COLUMNS],
+      WAYPOINT_CSV_REQUIRED,
+      pushError,
+    );
+    if (!records) {
+      failed += 1;
+    } else {
+      const seen = new Set<string>();
+      for (const record of records) {
+        processed += 1;
+        const data = record.data;
+        const request: WaypointUpsertRequest = {
+          ident: data.ident ?? '',
+          lat: toNumber(data.lat),
+          lon: toNumber(data.lon),
+          ...(data.type ? { type: data.type } : {}),
+          ...(data.region ? { region: data.region } : {}),
+        };
+        const issues = validateWaypointRequest(request, true);
+        if (request.ident && seen.has(request.ident)) {
+          issues.push({ field: 'ident', message: `航路点识别码在文件中重复：${request.ident}` });
+        } else if (request.ident) {
+          seen.add(request.ident);
+        }
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(record.row, `waypoints.csv[${record.row}].${issue.field}`, issue.message),
+          );
+        } else {
+          waypoints.push(request);
+        }
+      }
+    }
+  }
+
+  type AirwayDraft = { row: number; request: AirwayUpsertRequest; valid: boolean };
+  const airways = new Map<string, AirwayDraft>();
+  const airwaysCsv = files.get('airways.csv');
+  if (airwaysCsv) {
+    const records = readMockCsv(
+      airwaysCsv,
+      'airways.csv',
+      [...AIRWAY_CSV_COLUMNS],
+      AIRWAY_CSV_REQUIRED,
+      pushError,
+    );
+    if (!records) {
+      failed += 1;
+    } else {
+      for (const record of records) {
+        processed += 1;
+        const data = record.data;
+        const lowerFt = data.lowerFt ? toOptionalNumber(data.lowerFt) : undefined;
+        const upperFt = data.upperFt ? toOptionalNumber(data.upperFt) : undefined;
+        const request: AirwayUpsertRequest = {
+          designator: (data.designator ?? '').trim(),
+          ...(data.type ? { type: data.type } : {}),
+          ...(lowerFt !== undefined ? { lowerFt } : {}),
+          ...(upperFt !== undefined ? { upperFt } : {}),
+          segments: [],
+        };
+        const issues = validateAirwayRequest({
+          ...request,
+          segments: [{ seq: 1, fromIdent: 'AA', toIdent: 'BB', distanceNm: 1 }],
+        }).filter((issue) => !issue.field.startsWith('segments'));
+        if (request.designator && airways.has(request.designator)) {
+          issues.push({ field: 'designator', message: `航路代号在文件中重复：${request.designator}` });
+        }
+        if (issues.length > 0) {
+          failed += 1;
+          issues.forEach((issue) =>
+            pushError(record.row, `airways.csv[${record.row}].${issue.field}`, issue.message),
+          );
+        }
+        if (request.designator && !airways.has(request.designator)) {
+          airways.set(request.designator, { row: record.row, request, valid: issues.length === 0 });
+        }
+      }
+    }
+  }
+
+  const segmentsCsv = files.get('airway_segments.csv');
+  if (segmentsCsv) {
+    if (!airwaysCsv) {
+      failed += 1;
+      pushError(1, 'airway_segments.csv', 'airway_segments.csv 需要与 airways.csv 一起提供');
+    } else {
+      const records = readMockCsv(
+        segmentsCsv,
+        'airway_segments.csv',
+        [...SEGMENT_CSV_COLUMNS],
+        SEGMENT_CSV_REQUIRED,
+        pushError,
+      );
+      if (!records) {
+        failed += 1;
+      } else {
+        const seqsByAirway = new Map<string, Set<number>>();
+        for (const record of records) {
+          processed += 1;
+          const data = record.data;
+          const designator = (data.airwayDesignator ?? '').trim();
+          const draft = airways.get(designator);
+          const issues: MockValidationIssue[] = [];
+          if (!draft) {
+            issues.push({
+              field: 'airwayDesignator',
+              message: `航路不存在于 airways.csv：${designator}`,
+            });
+          }
+          const seq = toNumber(data.seq);
+          const routeType = data.routeType;
+          const segment = {
+            seq,
+            fromIdent: (data.fromIdent ?? '').trim(),
+            toIdent: (data.toIdent ?? '').trim(),
+            distanceNm: toNumber(data.distanceNm),
+            ...(routeType ? { routeType } : {}),
+          };
+          const segmentIssues = validateAirwayRequest({
+            designator: /^[A-Z0-9]{1,8}$/.test(designator) ? designator : 'TMP1',
+            segments: [segment],
+          })
+            .filter((issue) => issue.field.startsWith('segments[0].'))
+            .map((issue) => ({
+              field: issue.field.replace(/^segments\[0\]\./, ''),
+              message: issue.message,
+            }));
+          issues.push(...segmentIssues);
+          if (designator) {
+            const seenSeqs = seqsByAirway.get(designator) ?? new Set<number>();
+            if (Number.isInteger(seq)) {
+              if (seenSeqs.has(seq)) {
+                issues.push({ field: 'seq', message: `航段序号不能重复：${seq}` });
+              } else {
+                seenSeqs.add(seq);
+              }
+            }
+            seqsByAirway.set(designator, seenSeqs);
+          }
+          if (draft && draft.request.segments.length >= 500) {
+            issues.push({
+              field: 'seq',
+              message: `航路 ${designator} 的航段数量不能超过 500`,
+            });
+          }
+          if (issues.length > 0) {
+            failed += 1;
+            issues.forEach((issue) =>
+              pushError(
+                record.row,
+                `airway_segments.csv[${record.row}].${issue.field}`,
+                issue.message,
+              ),
+            );
+          } else if (draft) {
+            draft.request.segments.push(segment);
+          }
+        }
+      }
+    }
+  }
+
+  const airwayPayload: AirwayUpsertRequest[] = [];
+  for (const draft of airways.values()) {
+    if (!draft.valid) continue;
+    if (draft.request.segments.length === 0) {
+      failed += 1;
+      pushError(draft.row, `airways.csv[${draft.row}].segments`, '航路至少需要一个航段');
+      continue;
+    }
+    airwayPayload.push({
+      ...draft.request,
+      segments: [...draft.request.segments].sort((a, b) => a.seq - b.seq),
+    });
+  }
+
+  if (failed === 0 && processed === 0) {
+    failed = 1;
+    pushError(0, 'file', '至少需要包含 airports、waypoints、airways 之一且非空');
+  }
+  if (failed > 0) {
+    return { errors, processed, failed };
+  }
+  return {
+    payload: { airports: [...airports.values()], waypoints, airways: airwayPayload },
+    errors: [],
+    processed,
+    failed: 0,
+  };
+}
+
+async function inflateZipEntry(data: Uint8Array): Promise<Uint8Array> {
+  const Stream = (
+    globalThis as unknown as {
+      DecompressionStream?: new (format: string) => TransformStream<Uint8Array, Uint8Array>;
+    }
+  ).DecompressionStream;
+  if (!Stream) {
+    throw new Error('当前环境不支持解压 ZIP');
+  }
+  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new Stream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function unzipAirac(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minOffset = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    throw new Error('ZIP 解析失败：不是有效的 ZIP 文件');
+  }
+  const entryCount = view.getUint16(eocd + 10, true);
+  if (entryCount > 64) {
+    throw new Error('ZIP 文件条目数量不能超过 64');
+  }
+  let offset = view.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder();
+  const files = new Map<string, Uint8Array>();
+  let totalBytes = 0;
+  for (let i = 0; i < entryCount; i += 1) {
+    if (view.getUint32(offset, true) !== 0x02014b50) {
+      throw new Error('ZIP 解析失败：中央目录损坏');
+    }
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const uncompressedSize = view.getUint32(offset + 24, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localOffset = view.getUint32(offset + 42, true);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    offset += 46 + nameLen + extraLen + commentLen;
+    const normalized = name.replace(/\\/g, '/');
+    if (normalized.endsWith('/')) continue;
+    const lowerPath = normalized.toLowerCase();
+    if (lowerPath.includes('__macosx/')) continue;
+    const baseName = lowerPath.slice(lowerPath.lastIndexOf('/') + 1);
+    if (!baseName || baseName === '.ds_store') continue;
+    if (!baseName.endsWith('.json') && !baseName.endsWith('.csv')) continue;
+    if (normalized.startsWith('/') || normalized.split('/').includes('..')) {
+      throw new Error(`ZIP 包含非法路径：${name}`);
+    }
+    if (view.getUint32(localOffset, true) !== 0x04034b50) {
+      throw new Error('ZIP 解析失败：本地文件头损坏');
+    }
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+    let content: Uint8Array;
+    if (method === 0) {
+      content = compressed;
+    } else if (method === 8) {
+      content = await inflateZipEntry(compressed);
+    } else {
+      throw new Error('ZIP 使用了不支持的压缩方式');
+    }
+    totalBytes += content.length;
+    if (totalBytes > 20 * 1024 * 1024 || uncompressedSize > 20 * 1024 * 1024) {
+      throw new Error('ZIP 解压后总大小不能超过 20MB');
+    }
+    if (files.has(baseName)) {
+      throw new Error(`ZIP 中存在重复文件：${baseName}`);
+    }
+    files.set(baseName, content);
+  }
+  return files;
+}
+
+async function parseAiracZip(bytes: Uint8Array): Promise<ParsedAiracContent> {
+  const fail = (message: string): ParsedAiracContent => ({
+    errors: [{ row: 0, field: 'file', message }],
+    processed: 0,
+    failed: 1,
+  });
+  let files: Map<string, Uint8Array>;
+  try {
+    files = await unzipAirac(bytes);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : 'ZIP 解析失败');
+  }
+  if (files.size === 0) {
+    return fail('ZIP 至少需要包含 data.json 或 CSV 数据文件之一');
+  }
+  const hasJson = files.has('data.json');
+  const hasCsv = CSV_FILE_NAMES.some((name) => files.has(name));
+  if (hasJson && hasCsv) {
+    return fail('ZIP 不能同时包含 data.json 与 CSV 数据文件');
+  }
+  if (hasJson) {
+    return parseAiracJson(new TextDecoder().decode(files.get('data.json')));
+  }
+  if (!hasCsv) {
+    return fail('ZIP 至少需要包含 data.json 或 CSV 数据文件之一');
+  }
+  return parseAiracCsv(files);
 }
 
 export const handlers = [
@@ -3992,14 +4602,16 @@ export const handlers = [
     if (!file || typeof file === 'string') {
       return error(400, 'VALIDATION_ERROR', '缺少上传文件');
     }
-    if (!file.name.toLowerCase().endsWith('.json')) {
-      return error(400, 'VALIDATION_ERROR', 'P0 仅支持 JSON 文件');
+    const lowerFileName = file.name.toLowerCase();
+    if (!lowerFileName.endsWith('.json') && !lowerFileName.endsWith('.zip')) {
+      return error(400, 'VALIDATION_ERROR', '仅支持 .json 或 .zip 文件');
     }
     if (file.size > 20 * 1024 * 1024) {
       return error(400, 'VALIDATION_ERROR', '上传文件过大');
     }
-    const text = await file.text();
-    const parsedContent = parseAiracJson(text);
+    const parsedContent = lowerFileName.endsWith('.json')
+      ? parseAiracJson(await file.text())
+      : await parseAiracZip(new Uint8Array(await file.arrayBuffer()));
     const createdAt = new Date().toISOString();
     const jobId = `imp_${mockAiracJobCounter++}`;
     if (!parsedContent.payload) {
