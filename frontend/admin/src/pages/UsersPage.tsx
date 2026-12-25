@@ -18,11 +18,12 @@ import type { ColumnProps } from '@douyinfe/semi-ui/lib/es/table/interface';
 import {
   createPlatformUser,
   listPlatformUsers,
+  resetPlatformUserPassword,
   updatePlatformUser,
   type PlatformUser,
   type UpdatePlatformUserRequest,
 } from '@aerotally/api-client';
-import { useAuthStore } from '@/app/auth';
+import { clearSession, useAuthStore } from '@/app/auth';
 import { AdminHeader } from '@/components/AdminHeader';
 import { resolveApiError } from '@/lib/api-error';
 import { copyText, formatUtc } from '@/lib/format';
@@ -54,7 +55,13 @@ export function UsersPage(): JSX.Element {
   const [editName, setEditName] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
-  const [issued, setIssued] = useState<{ email: string; password: string } | null>(null);
+  const [issued, setIssued] = useState<{
+    title: string;
+    heading: string;
+    email: string;
+    password: string;
+    self: boolean;
+  } | null>(null);
 
   const query = useQuery({
     queryKey: ['admin', 'users', applied, page, size],
@@ -81,8 +88,11 @@ export function UsersPage(): JSX.Element {
     onSuccess: (response) => {
       setCreateVisible(false);
       setIssued({
+        title: '平台用户已创建',
+        heading: '初始密码（仅显示一次）',
         email: response.data.user.email,
         password: response.data.initialPassword,
+        self: false,
       });
       setCreateEmail('');
       setCreateName('');
@@ -105,6 +115,24 @@ export function UsersPage(): JSX.Element {
     onError: (error) => setEditError(resolveApiError(error, '更新平台用户失败')),
   });
 
+  const resetMutation = useMutation({
+    mutationFn: (user: PlatformUser) => resetPlatformUserPassword(user.id),
+    onSuccess: (response, user) => {
+      const isSelf = user.id === currentUserId;
+      setIssued({
+        title: isSelf ? '当前账号密码已重置' : '平台用户密码已重置',
+        heading: '新密码（仅显示一次）',
+        email: response.data.user.email,
+        password: response.data.initialPassword,
+        self: isSelf,
+      });
+      if (!isSelf) {
+        refresh();
+      }
+    },
+    onError: (error) => Toast.error(resolveApiError(error, '重置密码失败')),
+  });
+
   const statusMutation = useMutation({
     mutationFn: ({ id, next }: { id: string; next: 'ACTIVE' | 'DISABLED' }) =>
       updatePlatformUser(id, { status: next }),
@@ -123,7 +151,19 @@ export function UsersPage(): JSX.Element {
   const handleCopyIssued = async () => {
     if (!issued) return;
     const ok = await copyText(issued.password);
-    Toast.success(ok ? '初始密码已复制' : '复制失败，请手动记录初始密码');
+    if (ok) {
+      Toast.success(issued.self ? '新密码已复制' : '初始密码已复制');
+      return;
+    }
+    Toast.success(issued.self ? '复制失败，请手动记录新密码' : '复制失败，请手动记录初始密码');
+  };
+
+  const handleCloseIssued = () => {
+    const wasSelf = issued?.self ?? false;
+    setIssued(null);
+    if (wasSelf) {
+      clearSession();
+    }
   };
 
   const columns: ColumnProps<PlatformUser>[] = [
@@ -180,7 +220,7 @@ export function UsersPage(): JSX.Element {
     {
       title: '操作',
       dataIndex: 'id',
-      width: 190,
+      width: 290,
       fixed: 'right',
       render: (_value, record) => (
         <span style={{ display: 'inline-flex', gap: 8 }}>
@@ -194,6 +234,26 @@ export function UsersPage(): JSX.Element {
           >
             编辑
           </Button>
+          <Popconfirm
+            title={
+              record.id === currentUserId
+                ? '重置当前登录账号的密码？'
+                : '重置该平台用户的密码？'
+            }
+            content={
+              record.id === currentUserId
+                ? '重置后将生成新的一次性密码，并立即撤销当前会话；关闭密码窗口后需使用新密码重新登录。'
+                : '重置后将生成新的一次性密码，该用户现有会话将被撤销，需使用新密码重新登录。'
+            }
+            onConfirm={() => resetMutation.mutate(record)}
+          >
+            <Button
+              size="small"
+              loading={resetMutation.isPending && resetMutation.variables?.id === record.id}
+            >
+              重置密码
+            </Button>
+          </Popconfirm>
           {record.id === currentUserId ? (
             <Button size="small" disabled>
               禁用
@@ -237,7 +297,7 @@ export function UsersPage(): JSX.Element {
         <Banner
           className="demo-notice"
           type="info"
-          description="演示数据，非签派依据。平台用户可登录系统管理后台，权限由平台管理员角色决定；新建用户的初始密码仅显示一次。"
+          description="演示数据，非签派依据。平台用户可登录系统管理后台，权限由平台管理员角色决定；新建用户或重置密码生成的一次性密码仅显示一次。"
           closeIcon={null}
         />
         {!canManage ? (
@@ -420,20 +480,20 @@ export function UsersPage(): JSX.Element {
 
         <Modal
           visible={issued !== null}
-          title="平台用户已创建"
+          title={issued?.title}
           width={520}
-          onCancel={() => setIssued(null)}
+          onCancel={handleCloseIssued}
           footer={
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <Button onClick={() => void handleCopyIssued()}>复制初始密码</Button>
-              <Button theme="solid" type="primary" onClick={() => setIssued(null)}>
+              <Button onClick={() => void handleCopyIssued()}>复制一次性密码</Button>
+              <Button theme="solid" type="primary" onClick={handleCloseIssued}>
                 我已记录
               </Button>
             </div>
           }
         >
           <Title heading={6} style={{ marginTop: 0 }}>
-            初始密码（仅显示一次）
+            {issued?.heading}
           </Title>
           <Text type="tertiary" size="small">
             登录账号：{issued?.email}
@@ -441,7 +501,9 @@ export function UsersPage(): JSX.Element {
           <div className="secret-box" style={{ marginTop: 12 }}>
             <span className="secret-value">{issued?.password}</span>
             <Text type="warning" size="small">
-              请立即通过安全渠道转交用户；关闭本窗口后无法再次查看。
+              {issued?.self
+                ? '当前登录会话已失效，请立即复制并保存新密码；关闭本窗口后需使用新密码重新登录。'
+                : '请立即通过安全渠道转交用户；关闭本窗口后无法再次查看。'}
             </Text>
           </div>
         </Modal>
