@@ -1475,11 +1475,12 @@ function AiracTab({ canWrite }: { canWrite: boolean }): JSX.Element {
       return;
     }
     if (!file) {
-      setImportError('请选择要上传的 JSON 文件');
+      setImportError('请选择要上传的 .json 或 .zip 文件');
       return;
     }
-    if (!file.name.toLowerCase().endsWith('.json')) {
-      setImportError('P0 仅支持上传 .json 文件');
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.json') && !lowerName.endsWith('.zip')) {
+      setImportError('仅支持上传 .json 或 .zip 文件');
       return;
     }
     importMutation.mutate({
@@ -1612,7 +1613,7 @@ function AiracTab({ canWrite }: { canWrite: boolean }): JSX.Element {
 
       <Modal
         visible={importVisible}
-        title="导入 AIRAC 数据（JSON）"
+        title="导入 AIRAC 数据（JSON / ZIP）"
         width={680}
         onCancel={() => {
           if (importMutation.isPending) return;
@@ -1703,11 +1704,11 @@ function AiracTab({ canWrite }: { canWrite: boolean }): JSX.Element {
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="airac-file">JSON 文件（≤20MB）</label>
+                <label htmlFor="airac-file">数据文件（.json 或 .zip，≤20MB）</label>
                 <input
                   id="airac-file"
                   type="file"
-                  accept=".json,application/json"
+                  accept=".json,.zip,application/json,application/zip"
                   onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 />
               </div>
@@ -1731,8 +1732,11 @@ function AiracTab({ canWrite }: { canWrite: boolean }): JSX.Element {
               </div>
             </div>
             <Text type="tertiary" size="small" style={{ display: 'block', marginTop: 12 }}>
-              文件顶层可包含 airports、waypoints、airways 数组；校验失败时返回前 20
-              条错误，且不会生成 DRAFT 周期。可先点击“下载 JSON 模板”参考字段格式。
+              JSON 文件顶层可包含 airports、waypoints、airways 数组；ZIP 可内含 data.json，或
+              UTF-8 CSV（首行表头）：airports.csv、waypoints.csv、airways.csv，以及可选的
+              runways.csv、airway_segments.csv（可选列留空使用默认值）。ZIP 解压后总大小不超过
+              20MB；校验失败时返回前 20 条错误，且不会生成 DRAFT 周期。可先点击“下载 JSON
+              模板”参考字段格式。
             </Text>
           </>
         )}
