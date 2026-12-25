@@ -75,6 +75,7 @@ pnpm dev:saas           # SaaS 云服务 http://localhost:5174
 make verify-fast        # 仓库卫生 + 契约 lint + 变更范围编译/lint/测试
 make test-hooks         # hooks 冒烟测试
 make verify             # 全量本地校验（等价 CI）
+make e2e                # Playwright E2E 冒烟（真实 memory 后端，截图输出到 e2e/artifacts/）
 make backend-down       # 停止后端服务
 ```
 
@@ -98,6 +99,7 @@ make down
 - 企业 SSO（OIDC 授权码 + PKCE）为可选能力：在 `aerotally.iam.sso.providers[]` 配置 Provider（`code`/`name`/`issuer`/`authorization-endpoint`/`token-endpoint`/`jwks-uri`/`client-id`/`client-secret` 等），回调地址默认 `SSO_CALLBACK_BASE_URL`（默认 `http://localhost:8080`）+ `/api/v1/auth/sso/{code}/callback`，前端回调页由 `SSO_SUCCESS_URL`/`SSO_FAILURE_URL` 指定；`providers` 为空时登录页不显示 SSO 入口。SSO 不自动开户，已验证邮箱需对应启用中的本地账号。
 - 订阅页提供**演示级**套餐目录与订单（创建演示订单 → 模拟支付 → 立即切换租户套餐），不接入任何真实支付渠道；租户管理员需要 `subscription:manage` 权限。
 - 默认 profile 下如本机 PostgreSQL/Redis 不在默认端口，可在执行 `make backend-up` 时传入 `POSTGRES_PORT=... REDIS_PORT=...`。
+- E2E 首次运行前执行 `pnpm exec playwright install chromium`（Linux 可加 `--with-deps`）；`make e2e` 会自动启动/复用 `memory` 后端与 5173/5174 开发服务器（`VITE_MOCK=false`），如端口已被 Mock 模式 dev server 占用请先停止。
 
 ### 演示账号（仅本地 Mock / Demo Seed，非签派依据）
 
