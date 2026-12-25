@@ -1622,6 +1622,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/users/{id}/reset-password:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^usr_[0-9]+$'
+    post:
+      tags: [admin]
+      operationId: resetPlatformUserPassword
+      summary: 重置平台用户密码
+      description: 生成新的一次性密码并撤销该用户全部现有会话（token_version + 1 并吊销 refresh token）；响应一次性返回 initialPassword（不落库明文、不写入审计）。允许重置当前登录账号，重置后需使用新密码重新登录。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 密码已重置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetPlatformUserPasswordResult'
+        '400':
+          description: 用户标识格式无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 缺少 tenant:manage 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 平台用户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/subscription-plans/{id}:
     parameters:
       - name: id
@@ -3795,6 +3841,27 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/CreatePlatformUserResponse'
+        traceId:
+          type: string
+    ResetPlatformUserPasswordResponse:
+      type: object
+      required: [user, initialPassword]
+      properties:
+        user:
+          $ref: '#/components/schemas/PlatformUser'
+        initialPassword:
+          type: string
+          description: 一次性新密码，仅本次重置响应返回
+    ResetPlatformUserPasswordResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ResetPlatformUserPasswordResponse'
         traceId:
           type: string
     UpdatePlatformUserRequest:
