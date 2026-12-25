@@ -361,7 +361,7 @@
 - **航路点**：列表 + 新增/编辑（ident、type、lat、lon、region）。
 - **AIRAC**：
   - 周期表：`airacCode`（如 2601）、effectiveFrom/To、status（DRAFT/ACTIVE/EXPIRED）、publishedAt、数据量统计（机场/航路/航路点）。
-  - 导入（P0 仅支持 JSON 样例，≤20MB；CSV/ZIP 为 P1）：下载 JSON 模板 → 上传（`POST /api/v1/airac/imports` multipart：file、airacCode、effectiveFrom、effectiveTo）。服务端**同步**解析校验并返回导入任务 `{id, airacCode, status, processed, failed, errors[]（前 20 条）, createdAt}`；校验通过时生成/更新 DRAFT 周期并暂存数据（不修改机场/航路/航路点表），校验失败时记录 FAILED 任务且不生成 DRAFT 周期。`GET /api/v1/airac/imports/{id}` 可查询导入任务结果。
+  - 导入（支持 `.json` 单文件或 `.zip` 压缩包，文件与解压后总大小均 ≤20MB）：下载 JSON 模板 → 上传（`POST /api/v1/airac/imports` multipart：file、airacCode、effectiveFrom、effectiveTo）。`*.json` 顶层为对象，可包含 `airports`、`waypoints`、`airways` 数组（至少一项非空）；`.zip` 可内含 `data.json`（格式同 JSON），或 UTF-8 CSV（首行表头）：`airports.csv`（icao,iata,name,city,country,lat,lon,elevationFt,tz）、`waypoints.csv`（ident,lat,lon,type,region）、`airways.csv`（designator,type,lowerFt,upperFt），以及可选的 `runways.csv`（airportIcao,designator,lengthM,headingDeg,surface,ils）与 `airway_segments.csv`（airwayDesignator,seq,fromIdent,toIdent,distanceNm,routeType）；CSV 可选列留空使用默认值，错误 `field` 形如 `airports.csv[2].icao`。服务端**同步**解析校验并返回导入任务 `{id, airacCode, status, processed, failed, errors[]（前 20 条）, createdAt}`；校验通过时生成/更新 DRAFT 周期并暂存数据（不修改机场/航路/航路点表），校验失败时记录 FAILED 任务且不生成 DRAFT 周期。`GET /api/v1/airac/imports/{id}` 可查询导入任务结果。
   - JSON 顶层为对象，可包含 `airports`、`waypoints`、`airways` 数组（至少一项非空），字段与上面 CRUD 请求一致（如 `airports[].icao/name/city/country/lat/lon/elevationFt/runways[]`、`waypoints[].ident/lat/lon`、`airways[].designator/segments[]`）。
   - 发布：`POST /api/v1/airac/cycles/{id}/publish`（二次确认；仅 DRAFT 周期可发布，后端校验存在校验通过的暂存数据；单事务内 upsert 机场/航路点/航路并替换跑道/航段、旧 ACTIVE → EXPIRED、新周期 → ACTIVE 并记录全局计数与 publishedAt）。
 - **接口**：`GET/POST/PUT /api/v1/airports`、`GET/POST/PUT /api/v1/airways`、`GET/POST/PUT /api/v1/waypoints`、`GET /api/v1/airac/cycles`、`POST /api/v1/airac/imports`、`GET /api/v1/airac/imports/{id}`、`POST /api/v1/airac/cycles/{id}/publish`。
@@ -437,7 +437,7 @@ stateDiagram-v2
 
 ### 5.4 AIRAC 导入与发布
 
-管理后台上传 JSON 文件 → `POST /api/v1/airac/imports`（multipart：file、airacCode、effectiveFrom、effectiveTo）→ 服务端同步解析校验并返回导入任务（`status=COMPLETED|FAILED`、`processed`、`failed`、`errors[]` 前 20 条）→ 校验通过时生成/更新 DRAFT 周期并暂存数据；发布（`POST /api/v1/airac/cycles/{id}/publish`）时单事务应用暂存数据（upsert 机场/航路点/航路，全量替换跑道/航段），旧 ACTIVE 变 EXPIRED，新周期 ACTIVE → 各服务按新 `navdataCycleId` 刷新 Caffeine 快照（计算引擎后续按生效周期取数）。P0 仅支持 JSON 样例；CSV/ZIP 与异步大文件导入为 P1。
+管理后台上传 JSON 或 ZIP 文件 → `POST /api/v1/airac/imports`（multipart：file、airacCode、effectiveFrom、effectiveTo）→ 服务端同步解析校验并返回导入任务（`status=COMPLETED|FAILED`、`processed`、`failed`、`errors[]` 前 20 条）→ 校验通过时生成/更新 DRAFT 周期并暂存数据；发布（`POST /api/v1/airac/cycles/{id}/publish`）时单事务应用暂存数据（upsert 机场/航路点/航路，全量替换跑道/航段），旧 ACTIVE 变 EXPIRED，新周期 ACTIVE → 各服务按新 `navdataCycleId` 刷新 Caffeine 快照（计算引擎后续按生效周期取数）。支持 `.json` 单文件与 ZIP（内含 `data.json` 或 CSV 表格：airports/runways/waypoints/airways/airway_segments）；异步大文件导入仍为后续项。
 
 ### 5.5 飞行计划状态机
 
@@ -530,7 +530,7 @@ stateDiagram-v2
 | `POST /api/v1/waypoints` | `navdata:write` | Admin 航路点 | 新建 |
 | `PUT /api/v1/waypoints/{id}` | `navdata:write` | Admin 航路点 | 更新 |
 | `GET /api/v1/airac/cycles` | `navdata:read` | Admin AIRAC | 周期列表与状态 |
-| `POST /api/v1/airac/imports` | `navdata:write` | Admin AIRAC | 上传 JSON 样例（multipart），同步校验并返回导入任务（P0 仅 JSON） |
+| `POST /api/v1/airac/imports` | `navdata:write` | Admin AIRAC | 上传 JSON 或 ZIP（内含 data.json / CSV）（multipart），同步校验并返回导入任务 |
 | `GET /api/v1/airac/imports/{id}` | `navdata:write` | Admin AIRAC | 查询导入任务状态与错误 |
 | `POST /api/v1/airac/cycles/{id}/publish` | `navdata:write` | Admin AIRAC | 应用暂存数据并发布为 ACTIVE（旧 ACTIVE → EXPIRED） |
 | `GET /api/v1/aircraft-types` | `navdata:read` | SaaS 机队/向导、Admin 模板 | 机型模板列表 |

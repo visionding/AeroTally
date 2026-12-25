@@ -416,7 +416,7 @@ erDiagram
 
 M3 接入工作台聚合；M4 接入监控聚合：iam 以 `aerotally.monitor.timeout`（默认 500ms）调用三个 ops 接口并探测各服务 `/actuator/health`，任一依赖超时/异常只降级对应区块并在响应中返回 `degradedSections`/`degraded` 标记。aero-info 同步记录持久化于 `sync_run` 表（跨重启保留）；API 调用统计仍以 `audit_log` 事件近似，请求级计数为 P1。
 
-**AIRAC 暂存与发布**：P0 导入同步校验 JSON 样例，成功时仅把数据暂存于 `airac_import_job.payload` 并生成/更新 DRAFT 周期，不触碰机场/航路/航路点参考表；`publish` 在单事务内应用暂存数据、将旧 ACTIVE 周期置 EXPIRED 并把新周期置 ACTIVE。这样未发布周期不会影响计算上下文，失败导入也不会污染现有数据。CSV/ZIP 与异步大文件导入为 P1。
+**AIRAC 暂存与发布**：导入同步校验 JSON 或 ZIP（内含 `data.json` 或 CSV 表格），成功时仅把数据暂存于 `airac_import_job.payload` 并生成/更新 DRAFT 周期，不触碰机场/航路/航路点参考表；`publish` 在单事务内应用暂存数据、将旧 ACTIVE 周期置 EXPIRED 并把新周期置 ACTIVE。这样未发布周期不会影响计算上下文，失败导入也不会污染现有数据。异步大文件导入仍为后续项。
 
 ---
 
