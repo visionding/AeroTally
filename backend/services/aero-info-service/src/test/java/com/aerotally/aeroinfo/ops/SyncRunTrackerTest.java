@@ -15,6 +15,7 @@ import org.springframework.web.client.ResourceAccessException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,7 +39,7 @@ class SyncRunTrackerTest {
     @Test
     void tracksSuccessAndFailureAndPersistsAcrossInstances() {
         SyncRunTracker writer = new SyncRunTracker(jdbc);
-        Instant startedAt = Instant.now().minusSeconds(30);
+        Instant startedAt = Instant.now().minusSeconds(30).plusNanos(789);
 
         writer.recordSuccess("NOTAM", "MOCK", startedAt, 15, 3);
         String weather = writer.track("WEATHER", "MOCK", () -> "ok", value -> 2);
@@ -68,7 +69,7 @@ class SyncRunTrackerTest {
 
         assertThat(runs.get(2).getDataset()).isEqualTo(OpsSyncRun.DatasetEnum.NOTAM);
         assertThat(runs.get(2).getStatus()).isEqualTo(OpsSyncRun.StatusEnum.SUCCESS);
-        assertThat(runs.get(2).getStartedAt().toInstant()).isEqualTo(startedAt);
+        assertThat(runs.get(2).getStartedAt().toInstant()).isEqualTo(startedAt.truncatedTo(ChronoUnit.MICROS));
         assertThat(runs.get(2).getDurationMs()).isEqualTo(15);
         assertThat(runs.get(2).getFetched()).isEqualTo(3);
         assertThat(runs.get(2).getLastSuccessAt()).isNotNull();

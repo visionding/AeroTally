@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -145,7 +146,10 @@ public class SyncRunTracker {
 
     private void record(String dataset, String provider, String status, Instant startedAt,
                         long durationMs, int fetched, int failed, String errorCode) {
-        Instant finishedAt = Instant.now();
+        // PostgreSQL timestamptz and H2 TIMESTAMP WITH TIME ZONE store microseconds; truncate so
+        // what is read back always matches what was written across platforms and JDK clocks.
+        Instant normalizedStart = startedAt.truncatedTo(ChronoUnit.MICROS);
+        Instant finishedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         String datasetValue = OpsSyncRun.DatasetEnum.fromValue(dataset).getValue();
         String statusValue = OpsSyncRun.StatusEnum.fromValue(status).getValue();
         String providerValue = provider == null || provider.isBlank() ? "UNKNOWN" : provider;
@@ -157,7 +161,7 @@ public class SyncRunTracker {
             ps.setString(1, tempPublicId);
             ps.setString(2, providerValue);
             ps.setString(3, datasetValue);
-            ps.setTimestamp(4, Timestamp.from(startedAt));
+            ps.setTimestamp(4, Timestamp.from(normalizedStart));
             ps.setTimestamp(5, Timestamp.from(finishedAt));
             ps.setInt(6, duration);
             ps.setString(7, statusValue);
