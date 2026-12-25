@@ -60,3 +60,20 @@ jobs:
           pnpm lint
           pnpm test
           pnpm build
+
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: E2E smoke
+        run: ./scripts/e2e.sh
+
+      - name: Upload E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            e2e/artifacts
+            playwright-report
+            test-results
+          if-no-files-found: ignore
