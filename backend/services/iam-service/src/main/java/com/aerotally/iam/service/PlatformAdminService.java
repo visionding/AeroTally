@@ -17,6 +17,7 @@ import com.aerotally.iam.generated.model.CreatePlatformUserResponse;
 import com.aerotally.iam.generated.model.CreateSubscriptionPlanRequest;
 import com.aerotally.iam.generated.model.PlatformUser;
 import com.aerotally.iam.generated.model.PlatformUserPage;
+import com.aerotally.iam.generated.model.ResetPlatformUserPasswordResponse;
 import com.aerotally.iam.generated.model.SubscriptionPlan;
 import com.aerotally.iam.generated.model.UpdatePlatformUserRequest;
 import com.aerotally.iam.generated.model.UpdateSubscriptionPlanRequest;
@@ -219,6 +220,37 @@ public class PlatformAdminService {
         });
         UserAccount updated = userAccountMapper.selectById(userId);
         return toPlatformUser(updated == null ? existing : updated);
+    }
+
+    public ResetPlatformUserPasswordResponse resetPlatformUserPassword(AuthUser actor, String rawId) {
+        AdminTenantService.requirePlatformAdmin(actor);
+        long userId = decodeUserId(rawId);
+        UserAccount existing = userAccountMapper.selectById(userId);
+        if (existing == null || !Boolean.TRUE.equals(existing.getPlatformAdmin())) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "平台用户不存在");
+        }
+        String newPassword = PasswordGenerator.generate();
+        String passwordHash = passwordEncoder.encode(newPassword);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).withNano(0);
+        transactionTemplate.executeWithoutResult(status -> {
+            UserAccount update = new UserAccount();
+            update.setId(userId);
+            update.setPasswordHash(passwordHash);
+            update.setUpdatedAt(now);
+            userAccountMapper.updateById(update);
+            userAccountMapper.incrementTokenVersion(userId);
+            refreshTokenMapper.revokeByUser(userId, now);
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("email", existing.getEmail());
+            detail.put("self", userId == actor.userId());
+            detail.put("sessionsRevoked", true);
+            auditLogService.record(null, actor.userId(), "platform_user.password_reset", "user",
+                    PublicId.encode(USER_ID_PREFIX, userId), AuditLogService.RESULT_SUCCESS, detail);
+        });
+        UserAccount updated = userAccountMapper.selectById(userId);
+        return new ResetPlatformUserPasswordResponse()
+                .user(toPlatformUser(updated == null ? existing : updated))
+                .initialPassword(newPassword);
     }
 
     public SubscriptionPlan createPlan(AuthUser actor, CreateSubscriptionPlanRequest request) {
