@@ -932,7 +932,7 @@ AeroTally/
 | 契约测试 | 实现响应符合 OpenAPI | openapi-diff + 响应校验（或契约测试库） | 前后端契约漂移在 CI 暴露 |
 | 架构测试 | 分层、依赖方向、禁止跨库、包结构 | ArchUnit | 守住架构原则 |
 | 前端测试 | 组件/表单校验/关键交互 | Vitest + Testing Library；MSW 驱动 | 关键路径可用 |
-| E2E 冒烟 | 登录 → 新建计划 → 计算 → 查看 → 导出 | Playwright | Demo 成功标准自动化 |
+| E2E 冒烟 | 登录 → 新建计划 → 计算 → 查看 → 导出（含管理后台建租户/成员/机队） | Playwright（`e2e/`，`scripts/e2e.sh`） | Demo 成功标准自动化；截图输出到 `e2e/artifacts/` |
 
 CI 流程（`.github/workflows/ci.yml`）：`contract:check` → 后端 `mvn verify`（含测试与 ArchUnit）→ 前端 `pnpm lint && pnpm test && pnpm build` → E2E 冒烟 → 产物镜像/报告；带依赖缓存以控制时长。
 

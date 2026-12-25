@@ -229,7 +229,7 @@
   - ARCHIVED：复制（只读）
 - **摘要卡**：总距离（NM）、空中时间、总时间（block）、起飞重量、着陆重量、起飞油量、告警数。
 - **主区域**：
-  - **地图卡**（MapLibre）：航路折线、航路点、起降/备降机场标记、图例；点击航段高亮分段表对应行；DRAFT 无结果时显示空态「尚未计算」+ 计算 CTA。
+  - **地图卡**（MapLibre）：航路折线、航路点、起降/备降机场标记、图例；点击航段高亮分段表对应行；DRAFT 无结果时显示空态「尚未计算」+ 计算 CTA。WebGL 不可用时地图降级为文字提示，详情页其余区块与分段表仍可用。
   - **Warnings 面板**：渲染 `warnings[]`（code/message/severity）；固定显示 `DEMO_DATA_NOT_FOR_DISPATCH`；`WEATHER_STALE` / `NOTAM_UNAVAILABLE` / `WEIGHT_LIMIT_EXCEEDED` / `ALTERNATE_NONE` 等按严重级别着色。
 - **Tabs**：
   1. **航路分段**：seq、from、to、airway、distanceNm、trueCourseDeg、风（dir/kt）、groundSpeedKt、timeMin、fuelKg、altitudeFt；DRAFT 空态。
@@ -730,7 +730,7 @@ stateDiagram-v2
 | 7 | 管理后台查看审计日志/运行监控；另一租户用户访问该计划；普通租户用户访问后台 | 审计可检索登录/计算/导出动作；监控有计算量；跨租户返回 404；非平台管理员被拒 403 |
 | 8 | 管理后台导入 AIRAC 样例并发布（P1/P0 按实现） | 导入进度/错误可见；发布后新周期 ACTIVE、旧周期 EXPIRED |
 
-**自动化对应**：Playwright E2E 覆盖 1–5（含截图）；契约测试覆盖 §6 接口清单；单测覆盖 §7 校验与错误码映射。
+**自动化对应**：Playwright E2E（`make e2e` / `scripts/e2e.sh`）覆盖 1–5，针对真实 `memory` profile 后端执行并将截图写入 `e2e/artifacts/`，CI 上传为 artifact；契约测试覆盖 §6 接口清单；单测覆盖 §7 校验与错误码映射。
 
 ---
 
