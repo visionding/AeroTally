@@ -252,6 +252,7 @@ export function RouteMapCard({
   const onSelectLegRef = useRef(onSelectLeg);
   onSelectLegRef.current = onSelectLeg;
   const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState(false);
 
   const routeIdents = useMemo(() => routeIdentsOf(plan, result), [plan, result]);
   const alternateIdents = useMemo(() => {
@@ -359,13 +360,23 @@ export function RouteMapCard({
           : []),
       ],
     };
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style,
-      center: [113, 31],
-      zoom: 4,
-      attributionControl: MAP_TILE_URL ? { compact: true } : false,
-    });
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style,
+        center: [113, 31],
+        zoom: 4,
+        attributionControl: MAP_TILE_URL ? { compact: true } : false,
+      });
+    } catch (error) {
+      // Headless / GPU-less environments cannot create a WebGL context; keep the rest of the
+      // plan detail page usable and show a textual fallback instead of crashing the route.
+      console.warn('Route map unavailable; WebGL context could not be created', error);
+      setMapError(true);
+      return;
+    }
+    setMapError(false);
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', () => {
@@ -537,9 +548,24 @@ export function RouteMapCard({
         )}
       </CardHeader>
       <div className="relative h-[340px] w-full border-t border-border bg-secondary/40 sm:h-[380px]">
-        <div ref={containerRef} className="absolute inset-0 h-full w-full" aria-label="航路地图" />
+        <div
+          ref={containerRef}
+          className={`absolute inset-0 h-full w-full${mapError ? ' hidden' : ''}`}
+          aria-label="航路地图"
+        />
 
-        {!canReadNavdata ? (
+        {mapError ? (
+          <div
+            role="status"
+            className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center"
+          >
+            <MapIcon className="h-6 w-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm font-medium">当前环境无法初始化 WebGL 地图</p>
+            <p className="text-xs text-muted-foreground">
+              航路与航段数据仍可在下方分段表中查看。
+            </p>
+          </div>
+        ) : !canReadNavdata ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
             <div className="rounded-md border border-border bg-card/95 px-3 py-2 text-xs text-muted-foreground shadow-sm">
               缺少 navdata:read 权限，无法解析航路点坐标。
@@ -568,6 +594,7 @@ export function RouteMapCard({
           </div>
         ) : null}
 
+        {!mapError ? (
         <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-4rem)] flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border bg-card/95 px-3 py-2 text-[11px] text-muted-foreground shadow-sm backdrop-blur">
           <span className="inline-flex items-center gap-1.5">
             <span
@@ -609,6 +636,7 @@ export function RouteMapCard({
             <span className="text-muted-foreground/80">示意底图（无外部瓦片请求）</span>
           ) : null}
         </div>
+        ) : null}
       </div>
     </Card>
   );
