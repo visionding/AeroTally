@@ -16,8 +16,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
@@ -649,6 +655,157 @@ class NavdataAdminApiTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
+    @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void airacImportAcceptsZipCsvAndPublishesStagedData() throws Exception {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("airways.csv", "designator,type,lowerFt,upperFt\nCSV1,RNAV,3000,30000\n");
+        files.put("airac/airports.csv", "﻿icao,iata,name,city,country,lat,lon,elevationFt,tz\n"
+                + "ZCSV,CSV,\"测试,机场\",测试,CN,31.0,121.0,10,Asia/Shanghai\n"
+                + "ZCSX,,备降机场,测试,CN,31.5,121.5,20,\n");
+        files.put("runways.csv", "airportIcao,designator,lengthM,headingDeg,surface,ils\n"
+                + "ZCSV,18,3200,180,CONCRETE,true\n"
+                + "ZCSV,36,3200,0,,\n");
+        files.put("waypoints.csv", "ident,lat,lon,type,region\nCSVWP,31.1,121.1,,\n");
+        files.put("airway_segments.csv",
+                "airwayDesignator,seq,fromIdent,toIdent,distanceNm,routeType\nCSV1,1,ZCSV,CSVWP,12.5,\n");
+        files.put("__MACOSX/._airports.csv", "ignored");
+        files.put("README.txt", "ignored");
+
+        MvcResult imported = importZip("2615", "2027-04-01T00:00:00Z", "2027-04-29T00:00:00Z",
+                "airac-2615.zip", zipOf(files))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.processed").value(7))
+                .andExpect(jsonPath("$.data.failed").value(0))
+                .andExpect(jsonPath("$.data.errors", hasSize(0)))
+                .andReturn();
+        String jobId = objectMapper.readTree(imported.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        mockMvc.perform(get("/api/v1/airac/imports/" + jobId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+
+        AiracCycleSummary draft = listCycles().stream()
+                .filter(cycle -> "2615".equals(cycle.getAiracCode()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(draft.getStatus()).isEqualTo(AiracCycleSummary.StatusEnum.DRAFT);
+        assertThat(draft.getAirports()).isEqualTo(2);
+        assertThat(draft.getAirways()).isEqualTo(1);
+        assertThat(draft.getWaypoints()).isEqualTo(1);
+
+        mockMvc.perform(post("/api/v1/airac/cycles/" + draft.getId() + "/publish"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        mockMvc.perform(get("/api/v1/airports/ZCSV"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("测试,机场"))
+                .andExpect(jsonPath("$.data.runways", hasSize(2)))
+                .andExpect(jsonPath("$.data.runways[0].designator").value("18"))
+                .andExpect(jsonPath("$.data.runways[0].ils").value(true))
+                .andExpect(jsonPath("$.data.runways[1].designator").value("36"))
+                .andExpect(jsonPath("$.data.runways[1].ils").value(false));
+        mockMvc.perform(get("/api/v1/waypoints").param("q", "CSVWP"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].type").value("FIX"));
+        mockMvc.perform(get("/api/v1/airways").param("q", "CSV1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].segmentCount").value(1));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void airacImportZipValidationReportsCsvRowErrors() throws Exception {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("airports.csv",
+                "icao,iata,name,city,country,lat,lon,elevationFt,tz\nZCSV,CSV,测试机场,测试,CN,31,121,10,\n");
+        files.put("waypoints.csv", "ident,lat,lon,type,region\nCSVWP,91,121,,\n");
+        files.put("airways.csv",
+                "designator,type,lowerFt,upperFt\nCSV1,RNAV,3000,30000\nCSV2,RNAV,3000,30000\n");
+        files.put("airway_segments.csv",
+                "airwayDesignator,seq,fromIdent,toIdent,distanceNm,routeType\n"
+                        + "CSV1,1,ZCSV,CSVWP,12.5,\n"
+                        + "UNKNOWN,1,ZCSV,CSVWP,5,\n");
+
+        importZip("2616", "2027-05-06T00:00:00Z", "2027-06-03T00:00:00Z", "invalid.zip", zipOf(files))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.processed").value(6))
+                .andExpect(jsonPath("$.data.failed").value(3))
+                .andExpect(jsonPath("$.data.errors[?(@.field == 'waypoints.csv[2].lat')]", hasSize(1)))
+                .andExpect(jsonPath("$.data.errors[?(@.field == 'airway_segments.csv[3].airwayDesignator')]",
+                        hasSize(1)))
+                .andExpect(jsonPath("$.data.errors[?(@.field == 'airways.csv[3].segments')]", hasSize(1)));
+        assertThat(listCycles()).noneMatch(cycle -> "2616".equals(cycle.getAiracCode()));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void airacImportZipSupportsJsonAndRejectsInvalidArchives() throws Exception {
+        Map<String, String> jsonZip = new LinkedHashMap<>();
+        jsonZip.put("bundle/data.json", VALID_IMPORT_BODY);
+        importZip("2617", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "json.zip", zipOf(jsonZip))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.processed").value(3))
+                .andExpect(jsonPath("$.data.failed").value(0));
+
+        Map<String, String> mixed = new LinkedHashMap<>();
+        mixed.put("data.json", VALID_IMPORT_BODY);
+        mixed.put("airports.csv", "icao,name\nZTST,测试\n");
+        importZip("2618", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "mixed.zip", zipOf(mixed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("file"));
+
+        Map<String, String> empty = new LinkedHashMap<>();
+        empty.put("readme.txt", "nothing");
+        importZip("2618", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "empty.zip", zipOf(empty))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("file"));
+
+        importZip("2618", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "broken.zip",
+                "not-a-zip".getBytes(StandardCharsets.UTF_8))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("file"));
+
+        Map<String, String> missingColumn = new LinkedHashMap<>();
+        missingColumn.put("airports.csv", "icao,name\nZCSV,测试\n");
+        importZip("2618", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "missing-column.zip",
+                zipOf(missingColumn))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("airports.csv"));
+
+        Map<String, String> traversal = new LinkedHashMap<>();
+        traversal.put("../airports.csv", "icao,name\nZCSV,测试\n");
+        importZip("2618", "2027-06-03T00:00:00Z", "2027-07-01T00:00:00Z", "traversal.zip",
+                zipOf(traversal))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("file"));
+
+        assertThat(listCycles()).noneMatch(cycle -> "2618".equals(cycle.getAiracCode()));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"navdata:read", "navdata:write"})
+    void airacImportZipRejectsOversizedUncompressedContent() throws Exception {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("airports.csv", "icao,iata,name,city,country,lat,lon,elevationFt,tz\n"
+                + "ZCSV,CSV," + "A".repeat(21 * 1024 * 1024) + ",测试,CN,31,121,10,\n");
+        importZip("2619", "2027-07-01T00:00:00Z", "2027-07-29T00:00:00Z", "bomb.zip", zipOf(files))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("file"));
+        assertThat(listCycles()).noneMatch(cycle -> "2619".equals(cycle.getAiracCode()));
+    }
+
     private org.springframework.test.web.servlet.ResultActions importFile(
             String airacCode, String effectiveFrom, String effectiveTo, String filename, String content)
             throws Exception {
@@ -659,6 +816,29 @@ class NavdataAdminApiTest {
                 .param("airacCode", airacCode)
                 .param("effectiveFrom", effectiveFrom)
                 .param("effectiveTo", effectiveTo));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions importZip(
+            String airacCode, String effectiveFrom, String effectiveTo, String filename, byte[] content)
+            throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", filename, "application/zip", content);
+        return mockMvc.perform(multipart("/api/v1/airac/imports")
+                .file(file)
+                .param("airacCode", airacCode)
+                .param("effectiveFrom", effectiveFrom)
+                .param("effectiveTo", effectiveTo));
+    }
+
+    private static byte[] zipOf(Map<String, String> entries) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zos.putNextEntry(new ZipEntry(entry.getKey()));
+                zos.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        return out.toByteArray();
     }
 
     private List<AiracCycleSummary> listCycles() throws Exception {
