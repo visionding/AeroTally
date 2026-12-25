@@ -3595,6 +3595,14 @@ export const handlers = [
     return HttpResponse.json(ok(user));
   }),
 
+  http.post('*/api/v1/users/:id/reset-password', ({ request, params }) => {
+    const auth = authenticatePlatformAdmin(request);
+    if (!isActor(auth)) return auth;
+    const user = mockPlatformUsers.find((item) => item.id === String(params.id ?? ''));
+    if (!user) return error(404, 'NOT_FOUND', '平台用户不存在');
+    return HttpResponse.json(ok({ user, initialPassword: generateInitialPassword() }));
+  }),
+
   http.post('*/api/v1/subscription-plans', async ({ request }) => {
     const auth = authenticatePlatformAdmin(request);
     if (!isActor(auth)) return auth;
