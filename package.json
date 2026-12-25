@@ -15,10 +15,13 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm -r --if-present test",
-    "verify-fast": "./scripts/verify-fast.sh"
+    "verify-fast": "./scripts/verify-fast.sh",
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "e2e:install": "playwright install chromium"
   },
   "devDependencies": {
     "@eslint/js": "9.17.0",
+    "@playwright/test": "1.58.2",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.1.0",
     "@types/node": "22.10.2",

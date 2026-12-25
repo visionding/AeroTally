@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help bootstrap up down logs backend-up backend-down verify-fast test-hooks verify contract-gen contract-check
+.PHONY: help bootstrap up down logs backend-up backend-down verify-fast test-hooks verify contract-gen contract-check e2e
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -39,3 +39,6 @@ contract-gen: ## Generate API client + MSW handlers from OpenAPI contracts (M1)
 
 contract-check: ## Lint and diff OpenAPI contracts (M1)
 	pnpm run contract:check
+
+e2e: ## Run Playwright E2E smoke flow (memory backend + Vite dev servers)
+	./scripts/e2e.sh
