@@ -429,6 +429,78 @@ class IamAdminApiTest {
     }
 
     @Test
+    void platformUserPasswordResetRotatesPasswordAndRevokesSessions() throws Exception {
+        mockMvc.perform(post("/api/v1/users/usr_1/reset-password")
+                        .with(tenantJwt(2, 1, List.of("team:manage"))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/v1/users/usr_1/reset-password"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"admin@aerotally.dev\",\"password\":\"Admin@1234\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").exists());
+        Integer activeBefore = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE user_id = 1 AND revoked_at IS NULL",
+                Integer.class);
+        assertThat(activeBefore).isEqualTo(1);
+
+        MvcResult reset = mockMvc.perform(post("/api/v1/users/usr_1/reset-password")
+                        .with(platformJwt(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.user.id").value("usr_1"))
+                .andExpect(jsonPath("$.data.user.email").value("admin@aerotally.dev"))
+                .andExpect(jsonPath("$.data.user.displayName").value("平台管理员"))
+                .andExpect(jsonPath("$.data.user.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.initialPassword", matchesPattern("^.{12}$")))
+                .andReturn();
+        String newPassword = objectMapper.readTree(reset.getResponse().getContentAsString())
+                .path("data").path("initialPassword").asText();
+        assertThat(newPassword).isNotEqualTo("Admin@1234");
+
+        Integer tokenVersion = jdbcTemplate.queryForObject(
+                "SELECT token_version FROM user_account WHERE id = 1", Integer.class);
+        assertThat(tokenVersion).isEqualTo(2);
+        Integer activeAfter = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE user_id = 1 AND revoked_at IS NULL",
+                Integer.class);
+        assertThat(activeAfter).isZero();
+        Integer audits = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'platform_user.password_reset'",
+                Integer.class);
+        assertThat(audits).isEqualTo(1);
+        String auditDetail = jdbcTemplate.queryForObject(
+                "SELECT CAST(detail AS VARCHAR) FROM audit_log "
+                        + "WHERE action = 'platform_user.password_reset'", String.class);
+        assertThat(auditDetail).doesNotContain(newPassword).doesNotContain("password");
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"admin@aerotally.dev\",\"password\":\"Admin@1234\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                java.util.Map.of("email", "admin@aerotally.dev", "password", newPassword))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").exists());
+
+        mockMvc.perform(post("/api/v1/users/bad-id/reset-password")
+                        .with(platformJwt(1L)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/users/usr_2/reset-password")
+                        .with(platformJwt(1L)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/users/usr_99999/reset-password")
+                        .with(platformJwt(1L)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void subscriptionPlansAdminCrudAndCatalogVisibility() throws Exception {
         mockMvc.perform(get("/api/v1/subscription-plans").with(platformJwt()))
                 .andExpect(status().isOk())

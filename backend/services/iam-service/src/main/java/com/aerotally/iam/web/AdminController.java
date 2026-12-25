@@ -13,6 +13,7 @@ import com.aerotally.iam.generated.model.CreateTenantResult;
 import com.aerotally.iam.generated.model.DashboardSummaryResult;
 import com.aerotally.iam.generated.model.PlatformUserPageResult;
 import com.aerotally.iam.generated.model.PlatformUserResult;
+import com.aerotally.iam.generated.model.ResetPlatformUserPasswordResult;
 import com.aerotally.iam.generated.model.SubscriptionResult;
 import com.aerotally.iam.generated.model.TeamMemberList;
 import com.aerotally.iam.generated.model.TeamMemberListResult;
@@ -142,6 +143,16 @@ public class AdminController implements AdminApi {
         body.setCode("OK");
         body.setMessage("success");
         body.setData(platformAdminService.updatePlatformUser(currentUser(), id, updatePlatformUserRequest));
+        body.setTraceId(TraceContext.currentTraceId());
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<ResetPlatformUserPasswordResult> resetPlatformUserPassword(String id) {
+        ResetPlatformUserPasswordResult body = new ResetPlatformUserPasswordResult();
+        body.setCode("OK");
+        body.setMessage("success");
+        body.setData(platformAdminService.resetPlatformUserPassword(currentUser(), id));
         body.setTraceId(TraceContext.currentTraceId());
         return ResponseEntity.ok(body);
     }
