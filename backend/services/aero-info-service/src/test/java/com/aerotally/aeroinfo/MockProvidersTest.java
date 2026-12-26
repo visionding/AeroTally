@@ -2,7 +2,9 @@ package com.aerotally.aeroinfo;
 
 import com.aerotally.aeroinfo.notam.MockNotamProvider;
 import com.aerotally.aeroinfo.notam.NotamRecord;
+import com.aerotally.aeroinfo.weather.MockSigmetProvider;
 import com.aerotally.aeroinfo.weather.MockWeatherProvider;
+import com.aerotally.aeroinfo.weather.SigmetRecord;
 import com.aerotally.aeroinfo.weather.WeatherObservation;
 import com.aerotally.aeroinfo.weather.WindObservation;
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ class MockProvidersTest {
 
     private final MockWeatherProvider weather = new MockWeatherProvider();
     private final MockNotamProvider notams = new MockNotamProvider();
+    private final MockSigmetProvider sigmets = new MockSigmetProvider();
     private static final Instant AT = Instant.parse("2026-12-22T08:00:00Z");
 
     @Test
@@ -62,5 +65,26 @@ class MockProvidersTest {
     @Test
     void notamsForEmptyStationsIsEmpty() {
         assertThat(notams.forStations(List.of(), AT, AT.plusSeconds(3600))).isEmpty();
+    }
+
+    @Test
+    void sigmetsAreDeterministicPerFirAndHour() {
+        List<SigmetRecord> all = sigmets.active(null, AT);
+        List<SigmetRecord> again = sigmets.active(null, AT.plusSeconds(120));
+
+        assertThat(all).hasSize(3);
+        assertThat(again).isEqualTo(all);
+        assertThat(all.get(0).id()).isEqualTo("DEMO-ZSHA-SIGMET-1");
+        assertThat(all.get(0).phenomenon()).isEqualTo("TURB");
+        assertThat(all.get(0).validFrom()).isEqualTo(AT.minusSeconds(3600));
+        assertThat(all.get(0).validTo()).isEqualTo(AT.plusSeconds(6 * 3600));
+        assertThat(all.get(0).text()).contains("DEMO SIGMET ZSHA").contains("NOT FOR OPERATIONAL USE");
+        assertThat(all.get(0).source()).isEqualTo("MOCK");
+        assertThat(all.get(0).stale()).isFalse();
+
+        List<SigmetRecord> single = sigmets.active("zsha", AT);
+        assertThat(single).hasSize(1);
+        assertThat(single.get(0).fir()).isEqualTo("ZSHA");
+        assertThat(single.get(0).phenomenon()).isEqualTo("TURB");
     }
 }
