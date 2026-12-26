@@ -100,7 +100,7 @@
 | `/subscription` | 订阅与用量 | `subscription:read` | P0 |
 | `/developer` | 开发者（API Key/Webhook） | `developer:manage` | P1 |
 
-**外壳（AppShell）**：左侧导航（工作台、计划库、新建计划[主按钮]、机队与性能、基础数据、团队与权限、订阅与用量、开发者[P1]）+ 顶栏（租户名/切换、全局搜索[P1]、用量提示、用户菜单/退出）+ 内容区。默认落地页 `/workspace`。
+**外壳（AppShell）**：左侧导航（工作台、计划库、新建计划[主按钮]、机队与性能、基础数据、团队与权限、订阅与用量、开发者[P1]）+ 顶栏（全局搜索[P1，已实现]、时间显示切换 UTC/本地、通知、租户名、用户菜单/退出）+ 内容区。默认落地页 `/workspace`。
 
 ### 2.2 系统管理后台路由
 
@@ -128,7 +128,7 @@
 | 表单/弹窗 | 必填 `*`；即时校验（onBlur）+ 提交校验；服务端 `details[].field` 映射到字段并滚动定位；提交按钮 loading 且防重复提交；成功 toast；关闭弹窗有脏数据时确认 |
 | 详情页 | 头部（标题 + 状态 Badge + 主操作）；摘要信息卡；分区/Tabs；只读展示为主，操作按状态 + 权限显隐；不存在的资源统一 404 文案 |
 | 状态 Badge | `DRAFT` 灰、`CALCULATED` 绿、`ARCHIVED` 深灰；`ACTIVE` 绿、`SUSPENDED` 红；`QUEUED` 灰、`RUNNING` 蓝、`SUCCEEDED` 绿、`FAILED` 红；`DRAFT/ACTIVE/EXPIRED`（AIRAC） |
-| 数值/单位 | 距离 1 位小数 + `NM`；燃油/重量整数 + `kg`；高度 + `ft`；速度 + `kt`；时间（时长）整数 + `min`；时间点按 `YYYY-MM-DD HH:mm UTC` 展示（本地时区切换 P1）；坐标 4–6 位小数 |
+| 数值/单位 | 距离 1 位小数 + `NM`；燃油/重量整数 + `kg`；高度 + `ft`；速度 + `kt`；时间（时长）整数 + `min`；时间点默认 `YYYY-MM-DD HH:mm UTC`，顶栏可切换本地时间显示为 `YYYY-MM-DD HH:mm UTC±HH:mm`（偏好持久化 localStorage，输入/筛选控件仍为 UTC；P1，已实现）；坐标 4–6 位小数 |
 | 反馈 | 成功 toast；业务失败 error toast / 行内错误；破坏性操作二次确认（归档、停用、吊销、发布 AIRAC） |
 | 演示标识 | SaaS 结果与导出件固定展示「演示数据，非签派依据」；结果中带 `warnings[]` 时顶部告警条汇总 |
 | 权限 | 菜单/按钮按权限显隐；无权限路由跳 403 或回工作台；接口 403 统一处理 |
@@ -269,6 +269,7 @@
   - **航路点**：表（ident、type、lat、lon）；分页。
 - **接口**：`GET /api/v1/airports`、`GET /api/v1/airports/{icao}`、`GET /api/v1/airways`、`GET /api/v1/airways/{id}`、`GET /api/v1/waypoints`、`GET /api/v1/navdata/cycle`。
 - **权限**：`navdata:read`。
+- **深链**：支持 `?tab=airports|airways|waypoints&q=<关键词>` 直接定位对应 Tab 并预填搜索（全局搜索跳转使用）。
 - **状态**：搜索无结果、空库（演示种子数据应避免）、加载/错误。
 
 ### 3.9 团队与权限 `/team`
@@ -296,6 +297,12 @@
 - **文档**：OpenAPI 文档链接（网关 `/api-docs`）。
 - **接口**：`GET/POST/DELETE /api/v1/api-keys`、`GET/POST/PATCH/DELETE /api/v1/webhooks`。
 - **权限**：`developer:manage`；未实现时菜单隐藏。
+
+
+### 3.12 顶栏全局搜索与本地时区（P1，已实现）
+
+- **全局搜索**：顶栏「搜索」按钮或 `⌘K` / `Ctrl+K` 打开搜索弹窗，防抖 220ms；按权限并行查询 `GET /api/v1/flight-plans?q=`（`flightplan:read`）、`GET /api/v1/airports|airways|waypoints?q=`（`navdata:read`），每组最多展示 5 条并标注类型/状态/ETD 或名称/城市、航段数、区域。点击计划跳转 `/plans/{id}`，点击机场/航路/航路点跳转 `/navdata?tab=...&q=...` 深链。支持 Esc / 点击遮罩关闭；空查询展示引导，加载/错误/无结果均有明确状态。
+- **本地时区**：顶栏时钟按钮在 `UTC` 与 `本地`（`UTC±HH:mm`）间切换，偏好写入 `localStorage`（`aerotally.timezone-mode`）；所有时间点展示与列头标签（ETD、创建/更新/计算时间、发布/发生时间等）实时随之刷新，表单与筛选输入仍按 UTC。
 
 ---
 
@@ -349,7 +356,7 @@
 
 - **平台用户表**：displayName（当前账号标记）、email、roles、status、createdAt、操作（编辑姓名、重置密码、启停）；新建弹窗（email、displayName）→ 返回 `initialPassword` 一次性展示；当前登录账号禁止禁用（409 `CONFLICT`）；禁用后撤销该用户 refresh token 并使旧会话失效。
 - **重置密码**：操作列「重置密码」二次确认 → `POST /api/v1/users/{id}/reset-password` → 生成新的一次性密码并撤销该用户全部现有会话（`token_version + 1` 且吊销 refresh token），弹窗一次性展示新密码（不落库明文、不写审计详情）；重置当前登录账号后关闭弹窗即退出登录，需使用新密码重新登录。
-- **角色权限查看**：平台用户列表下方展示「平台角色与权限」只读表格（数据来自 `GET /api/v1/roles?scope=platform`），列出角色名称/code/范围与权限项（中文说明 + 权限码）；平台用户固定授予 `PLATFORM_ADMIN` 角色。角色编辑仍为后续项。
+- **角色权限查看**：平台用户列表下方展示「平台角色与权限」只读表格（数据来自 `GET /api/v1/roles?scope=platform`，仅平台管理员可访问，其他账号返回 403），列出角色名称/code/范围与权限项（中文说明 + 权限码）；平台用户固定授予 `PLATFORM_ADMIN` 角色。角色编辑仍为后续项。
 - **接口**：`GET /api/v1/users`、`POST /api/v1/users`、`PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password`、`GET /api/v1/roles`（`scope=platform`）。
 - **权限**：`tenant:manage`（平台管理员）。
 
@@ -478,7 +485,7 @@ stateDiagram-v2
 | `POST /api/v1/auth/sso/exchange` | `sso_ticket` Cookie | SaaS 登录回调页 | 消费 ticket 换取正式会话或租户选择（与密码登录返回结构一致） |
 | `GET /api/v1/me` | 已登录 | 全局 | 用户、租户、角色、权限、功能开关 |
 | `GET /api/v1/workspace/summary` | 已登录 | SaaS 工作台 | 最近计划、用量、计数、通知 |
-| `GET /api/v1/roles` | 已登录 | 团队/用户页 | 角色与权限列表（可选 `scope`） |
+| `GET /api/v1/roles` | 已登录（`scope=platform` 仅平台管理员，否则 403） | 团队/用户页 | 角色与权限列表（可选 `scope`） |
 | `GET /api/v1/users` | `tenant:manage` | Admin 平台用户 | 平台用户分页（`q`/`status`） |
 | `POST /api/v1/users` | `tenant:manage` | Admin 平台用户 | 新建平台管理员，返回 `initialPassword` |
 | `PATCH /api/v1/users/{id}` | `tenant:manage` | Admin 平台用户 | 启停 / 改名 |

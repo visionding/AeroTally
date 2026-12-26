@@ -385,7 +385,7 @@ flowchart LR
 - **表结构**：flightplan-service `V5__calc_job.sql`（PG/H2 同步）新增 `calc_job(id, public_id UNIQUE, tenant_id, status, plan_id, plan_public_id, error_code, error_message, request_json, requested_by, created_at, started_at, finished_at, duration_ms)` 与 `(tenant_id, created_at DESC)`、`(status)` 索引；状态 `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED`，公共标识 `cj_` + 数据库 ID。
 - **提交**（`POST /api/v1/flight-plans/batch`，`flightplan:create`，同步返回 202）：`CalcJobService` 在受理时同步校验 1–20 条 `FlightPlanInput`（复用 `CalculationService.normalizeAndValidateDraftInput`，字段错误以 `items[i].<field>` 前缀聚合返回 400），通过后在同一事务内逐条写入 `calc_job`（`QUEUED`）与 `outbox_event`（topic `at-calc-requested`，事件 `calc.requested`，信封 `{eventId, event, occurredAt, tenantId, actorId, data:{jobId}}`），返回 `{jobIds[]}`。
 - **查询**（`GET /api/v1/calc-jobs/{jobId}`，`flightplan:read`）：按租户查询任务；不存在或跨租户返回 404，非法 `jobId` 返回 400；返回状态、`planId`（成功时）、`errorCode`/`errorMessage`（失败时）及时间字段。
-- **执行**（`CalcJobWorker`）：消费 `at-calc-requested`（RocketMQ 消费组 `${aerotally.calc-job.consumer-group:at-flightplan-calc}`；memory profile 由 `InMemoryCalcJobListener` 订阅进程内总线并以 `${aerotally.calc-job.worker-threads:4}` 有界线程池异步执行）。worker 解析 `jobId`，以 `UPDATE ... WHERE id=? AND status='QUEUED'` 原子认领为 `RUNNING`，重复投递/已完成任务直接忽略；解析 `request_json` 后调用 `FlightPlanService.createAsyncPlan`（复用创建事务、配额 `try-consume`、版本快照、审计 outbox 与 `at-plan-calculated` 事件）；成功写回 `plan_id`/`plan_public_id`、`finished_at`、`duration_ms` 为 `SUCCEEDED`；捕获 `ApiException` 记录业务错误码（如 `QUOTA_EXCEEDED`、`VALIDATION_ERROR`）与截断后的错误消息为 `FAILED`，其他异常记录 `INTERNAL_ERROR`，并在 `calc_failure` 写入一条失败账本（异步路径跳过共享准备阶段的重复记录，保证每个失败任务恰好一条，供监控失败数与失败列表统计）。配额在落库前按任务逐条扣减，失败自动释放。
+- **执行**（`CalcJobWorker`）：消费 `at-calc-requested`（RocketMQ 消费组 `${aerotally.calc-job.consumer-group:at-flightplan-calc}`；memory profile 由 `InMemoryCalcJobListener` 订阅进程内总线并以 `${aerotally.calc-job.worker-threads:4}` 有界线程池异步执行）。worker 解析 `jobId`，以 `UPDATE ... WHERE id=? AND status='QUEUED'` 原子认领为 `RUNNING`，重复投递/已完成任务直接忽略；解析 `request_json` 后调用 `FlightPlanService.createAsyncPlan`（复用创建事务、配额 `try-consume`、版本快照、审计 outbox 与 `at-plan-calculated` 事件）；成功写回 `plan_id`/`plan_public_id`、`finished_at`、`duration_ms` 为 `SUCCEEDED`；捕获 `ApiException` 记录业务错误码（如 `QUOTA_EXCEEDED`、`VALIDATION_ERROR`）与截断后的错误消息为 `FAILED`，其他异常记录 `INTERNAL_ERROR`；失败时先写入 `calc_failure` 失败账本再将 `calc_job` 置为 `FAILED`（保证轮询看到 `FAILED` 时失败记录已可见，避免测试/监控竞态；异步路径跳过共享准备阶段的重复记录，保证每个失败任务恰好一条，供监控失败数与失败列表统计）。配额在落库前按任务逐条扣减，失败自动释放。
 - **配置**：flightplan-service `application.yml` 增加 `aerotally.calc-job.worker-threads` / `consumer-group`（环境变量 `CALC_JOB_WORKER_THREADS` / `CALC_JOB_CONSUMER_GROUP`）。
 - **测试**：`FlightplanBatchApiTest` 覆盖批量提交 202 与 outbox 信封、任务 QUEUED→RUNNING→SUCCEEDED 并生成计划与版本 1、配额按任务扣减、重复投递不重复计算、跨租户 404、批量校验字段前缀与空列表 400、配额失败记录 `FAILED`/`QUOTA_EXCEEDED`，以及认证/权限/404 校验。
 ### 4.16 系统配置（P1）
@@ -397,6 +397,14 @@ flowchart LR
 - **MSW**：`packages/api-client/src/mocks/handlers.ts` 增加内存 `mockSystemSettings` 与 GET/PUT mock，校验 `setting:manage` 权限与字段范围；`packages/api-client/src/index.ts` 导出生成的 `settings` 客户端。
 - **测试**：`IamSettingsApiTest` 覆盖未认证 401、缺少权限 403、默认值读取、更新后持久化与 `usr_` 更新人、`settings.updated` 审计记录、非法半径/超长公告/缺少横幅开关 400 且不落库。
 
+
+
+### 4.17 角色权限边界与批量体验增强（P1）
+
+- **角色列表鉴权**：`RolesController.listRoles` 在 `scope=platform` 时校验当前 JWT 的 `isPlatformAdmin=true`，非平台管理员返回 403 `FORBIDDEN`（仅平台管理员可见平台角色定义）；`scope=tenant` 保持所有已登录用户可读。IAM 契约补充 403 响应，`IamTeamSubscriptionApiTest` 新增 `platformRolesRequirePlatformAdminAndTenantRolesStayReadable`；Admin 前端卡片与 MSW 同步以 `user.platformAdmin` 门控。
+- **异步失败账本顺序**：`CalcJobWorker` 失败路径先写 `calc_failure` 再 `markFailed`，消除 `FlightplanBatchApiTest.failedJobRecordsErrorCodeAndMessage` 的偶发竞态。
+- **SaaS 全局搜索**：`GlobalSearch` 顶栏弹窗（`⌘K` / `Ctrl+K`），按 `flightplan:read` / `navdata:read` 权限并行查询计划与 navdata 列表（每组 limit 5，220ms 防抖），跳转计划详情或 `/navdata?tab=<tab>&q=<query>` 深链；`NavdataPage` 解析 `tab`/`q` 查询参数并支持机场搜索预填与航路/航路点面板 `initialQuery`。工具函数 `lib/search.ts` 单测覆盖规范化与深链编码。
+- **SaaS 本地时区**：`store/timezone.ts`（zustand + localStorage `aerotally.timezone-mode`）保存 `UTC|LOCAL`；`lib/format.ts` 新增 `formatTimestamp(value, mode)` 与响应式 `useFormatUtc()` hook，各页面/面板改用 hook 订阅偏好，顶栏时钟按钮切换，列头标签同步显示当前时区；`format.test.ts` 覆盖 UTC、本地偏移格式与持久化切换。
 
 ---
 
