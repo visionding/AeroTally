@@ -70,6 +70,16 @@ class IamTeamSubscriptionApiTest {
                         .toList());
     }
 
+    private static RequestPostProcessor platformAdminJwt(List<String> permissions) {
+        return jwt().jwt(j -> j.subject("1")
+                        .claim("roles", List.of("PLATFORM_ADMIN"))
+                        .claim("permissions", permissions)
+                        .claim("isPlatformAdmin", true))
+                .authorities(permissions.stream()
+                        .map(p -> (GrantedAuthority) new SimpleGrantedAuthority(p))
+                        .toList());
+    }
+
     private long membershipIdOf(String email) {
         Long id = jdbcTemplate.queryForObject("""
                 SELECT m.id FROM tenant_member m
@@ -81,9 +91,10 @@ class IamTeamSubscriptionApiTest {
 
     @Test
     void platformRolesListPermissionsAndRejectInvalidScope() throws Exception {
-        RequestPostProcessor caller = tenantJwt(2, 1, List.of("tenant:manage"));
+        List<String> platformPermissions = List.of("tenant:manage");
+        RequestPostProcessor platformCaller = platformAdminJwt(platformPermissions);
 
-        mockMvc.perform(get("/api/v1/roles").param("scope", "platform").with(caller))
+        mockMvc.perform(get("/api/v1/roles").param("scope", "platform").with(platformCaller))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items", hasSize(1)))
                 .andExpect(jsonPath("$.data.items[0].code").value("PLATFORM_ADMIN"))
@@ -94,12 +105,29 @@ class IamTeamSubscriptionApiTest {
                         "audit:read", "monitor:read", "navdata:read", "navdata:write",
                         "setting:manage", "tenant:manage")));
 
-        mockMvc.perform(get("/api/v1/roles").param("scope", "invalid").with(caller))
+        mockMvc.perform(get("/api/v1/roles").param("scope", "invalid").with(platformCaller))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.details[0].field").value("scope"));
 
         mockMvc.perform(get("/api/v1/roles").param("scope", "platform"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void platformRolesRequirePlatformAdminAndTenantRolesStayReadable() throws Exception {
+        List<String> tenantManage = List.of("tenant:manage");
+        mockMvc.perform(get("/api/v1/roles").param("scope", "platform")
+                        .with(tenantJwt(2, 1, tenantManage)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/v1/roles").param("scope", "platform")
+                        .with(tenantJwt(4, 1, List.of("flightplan:read"))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/v1/roles").param("scope", "tenant")
+                        .with(tenantJwt(4, 1, List.of("flightplan:read"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(3)));
     }
 
     @Test
