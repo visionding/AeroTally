@@ -27,6 +27,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -76,6 +77,29 @@ class IamTeamSubscriptionApiTest {
                 WHERE u.email = ? AND m.tenant_id = 1
                 """, Long.class, email);
         return id == null ? -1 : id;
+    }
+
+    @Test
+    void platformRolesListPermissionsAndRejectInvalidScope() throws Exception {
+        RequestPostProcessor caller = tenantJwt(2, 1, List.of("tenant:manage"));
+
+        mockMvc.perform(get("/api/v1/roles").param("scope", "platform").with(caller))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].code").value("PLATFORM_ADMIN"))
+                .andExpect(jsonPath("$.data.items[0].name").value("平台管理员"))
+                .andExpect(jsonPath("$.data.items[0].scope").value("PLATFORM"))
+                .andExpect(jsonPath("$.data.items[0].permissions", hasSize(6)))
+                .andExpect(jsonPath("$.data.items[0].permissions", hasItems(
+                        "audit:read", "monitor:read", "navdata:read", "navdata:write",
+                        "setting:manage", "tenant:manage")));
+
+        mockMvc.perform(get("/api/v1/roles").param("scope", "invalid").with(caller))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0].field").value("scope"));
+
+        mockMvc.perform(get("/api/v1/roles").param("scope", "platform"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
