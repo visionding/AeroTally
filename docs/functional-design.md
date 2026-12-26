@@ -349,8 +349,8 @@
 
 - **平台用户表**：displayName（当前账号标记）、email、roles、status、createdAt、操作（编辑姓名、重置密码、启停）；新建弹窗（email、displayName）→ 返回 `initialPassword` 一次性展示；当前登录账号禁止禁用（409 `CONFLICT`）；禁用后撤销该用户 refresh token 并使旧会话失效。
 - **重置密码**：操作列「重置密码」二次确认 → `POST /api/v1/users/{id}/reset-password` → 生成新的一次性密码并撤销该用户全部现有会话（`token_version + 1` 且吊销 refresh token），弹窗一次性展示新密码（不落库明文、不写审计详情）；重置当前登录账号后关闭弹窗即退出登录，需使用新密码重新登录。
-- **角色权限查看**：平台用户固定授予 `PLATFORM_ADMIN` 角色；`GET /api/v1/roles`（`scope=platform`）与角色编辑为 P1。
-- **接口**：`GET /api/v1/users`、`POST /api/v1/users`、`PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password`。
+- **角色权限查看**：平台用户列表下方展示「平台角色与权限」只读表格（数据来自 `GET /api/v1/roles?scope=platform`），列出角色名称/code/范围与权限项（中文说明 + 权限码）；平台用户固定授予 `PLATFORM_ADMIN` 角色。角色编辑仍为后续项。
+- **接口**：`GET /api/v1/users`、`POST /api/v1/users`、`PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password`、`GET /api/v1/roles`（`scope=platform`）。
 - **权限**：`tenant:manage`（平台管理员）。
 
 ### 4.6 航空基础数据管理 `/navdata`
