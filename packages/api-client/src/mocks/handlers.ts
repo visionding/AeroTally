@@ -85,6 +85,7 @@ import type {
   Waypoint,
   WaypointUpsertRequest,
 } from '../generated/navdata-model';
+import type { Sigmet } from '../generated/aero-info-model';
 import {
   MOCK_AIRCRAFT_TYPES,
   MOCK_AIRPORTS,
@@ -3156,6 +3157,50 @@ async function parseAiracZip(bytes: Uint8Array): Promise<ParsedAiracContent> {
   return parseAiracCsv(files);
 }
 
+const DEFAULT_SIGMET_FIRS = ['ZSHA', 'ZBPE', 'ZGZU'] as const;
+
+function mockSigmetPhenomenon(fir: string): string {
+  if (fir === 'ZSHA') return 'TURB';
+  if (fir === 'ZBPE') return 'TS';
+  if (fir === 'ZGZU') return 'ICE';
+  let hash = 0;
+  for (const char of fir) {
+    hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  }
+  return ['TURB', 'TS', 'ICE'][hash % 3] ?? 'TURB';
+}
+
+function mockSigmetText(fir: string, phenomenon: string): string {
+  if (phenomenon === 'TS') {
+    return `DEMO SIGMET ${fir} 1: EMBD TS FCST WITH GRADUAL INTENSIFICATION. NOT FOR OPERATIONAL USE.`;
+  }
+  if (phenomenon === 'ICE') {
+    return `DEMO SIGMET ${fir} 1: MOD ICE FCST BETWEEN FL100 AND FL200. NOT FOR OPERATIONAL USE.`;
+  }
+  return `DEMO SIGMET ${fir} 1: MOD TURB FCST BETWEEN FL280 AND FL380. NOT FOR OPERATIONAL USE.`;
+}
+
+function mockSigmets(fir: string | null, validAt: Date): Sigmet[] {
+  const base = new Date(validAt);
+  base.setUTCMinutes(0, 0, 0);
+  const validFrom = new Date(base.getTime() - 3600_000).toISOString();
+  const validTo = new Date(base.getTime() + 6 * 3600_000).toISOString();
+  const firs: readonly string[] = fir ? [fir] : DEFAULT_SIGMET_FIRS;
+  return firs.map((item) => {
+    const phenomenon = mockSigmetPhenomenon(item);
+    return {
+      id: `DEMO-${item}-SIGMET-1`,
+      fir: item,
+      phenomenon,
+      validFrom,
+      validTo,
+      text: mockSigmetText(item, phenomenon),
+      source: 'MOCK',
+      stale: false,
+    };
+  });
+}
+
 export const handlers = [
   http.post('*/api/v1/auth/login', async ({ request }) => {
     const body = (await request.json()) as LoginRequest;
@@ -4408,6 +4453,29 @@ export const handlers = [
         notices,
       }),
     );
+  }),
+
+  http.get('*/api/v1/weather/sigmets', ({ request }) => {
+    const auth = authenticate(request, 'navdata:read');
+    if (!isActor(auth)) return auth;
+    const url = new URL(request.url);
+    const fir = url.searchParams.get('fir');
+    if (fir !== null && !/^[A-Z]{4}$/.test(fir)) {
+      return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+        { field: 'fir', message: 'FIR 必须为 4 位大写字母代码' },
+      ]);
+    }
+    const validAtRaw = url.searchParams.get('validAt');
+    let validAt = new Date();
+    if (validAtRaw) {
+      validAt = new Date(validAtRaw);
+      if (Number.isNaN(validAt.getTime())) {
+        return error(400, 'VALIDATION_ERROR', '请求参数校验失败', [
+          { field: 'validAt', message: 'validAt 必须为 ISO 8601 时间' },
+        ]);
+      }
+    }
+    return HttpResponse.json(ok({ items: mockSigmets(fir, validAt) }));
   }),
 
   http.get('*/api/v1/navdata/cycle', ({ request }) => {
