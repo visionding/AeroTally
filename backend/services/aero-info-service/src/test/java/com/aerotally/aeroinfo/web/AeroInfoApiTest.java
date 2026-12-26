@@ -61,6 +61,41 @@ class AeroInfoApiTest {
     }
 
     @Test
+    void sigmetsRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/sigmets"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(authorities = "navdata:read")
+    void sigmetsAreServedFromMockProviderAndFilteredByFir() throws Exception {
+        mockMvc.perform(get("/api/v1/weather/sigmets"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("OK"))
+                .andExpect(jsonPath("$.data.items", hasSize(3)))
+                .andExpect(jsonPath("$.data.items[*].source", hasItem("MOCK")))
+                .andExpect(jsonPath("$.data.items[0].stale").value(false))
+                .andExpect(jsonPath("$.data.items[0].text", containsString("DEMO SIGMET")))
+                .andExpect(jsonPath("$.data.items[0].text", containsString("NOT FOR OPERATIONAL USE")));
+
+        mockMvc.perform(get("/api/v1/weather/sigmets")
+                        .param("fir", "ZSHA")
+                        .param("validAt", "2027-01-01T00:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].id").value("DEMO-ZSHA-SIGMET-1"))
+                .andExpect(jsonPath("$.data.items[0].fir").value("ZSHA"))
+                .andExpect(jsonPath("$.data.items[0].phenomenon").value("TURB"))
+                .andExpect(jsonPath("$.data.items[0].validFrom").value("2026-12-31T23:00:00Z"))
+                .andExpect(jsonPath("$.data.items[0].validTo").value("2027-01-01T06:00:00Z"));
+
+        mockMvc.perform(get("/api/v1/weather/sigmets").param("fir", "zsha"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/weather/sigmets").param("fir", "ZSH"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @WithMockUser(authorities = "navdata:read")
     void notamsCanBeFilteredAndPaged() throws Exception {
         mockMvc.perform(get("/api/v1/notams").param("airport", "ZSPD"))
