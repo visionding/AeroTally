@@ -3420,6 +3420,9 @@ export const handlers = [
         { field: 'scope', message: 'scope 仅支持 tenant 或 platform' },
       ]);
     }
+    if (scope === 'platform' && !meFor(found.account, found.membership).user.platformAdmin) {
+      return error(403, 'FORBIDDEN', '仅平台管理员可查看平台角色');
+    }
     return HttpResponse.json(ok({ items: scope === 'tenant' ? TENANT_ROLES : PLATFORM_ROLES }));
   }),
 

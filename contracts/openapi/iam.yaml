@@ -442,6 +442,8 @@ paths:
       tags: [roles]
       operationId: listRoles
       summary: 角色与权限列表
+      description: |
+        返回租户或平台角色及其权限。`scope=platform` 仅平台管理员可访问，其他账号返回 403。
       security:
         - bearerAuth: []
       parameters:
@@ -467,6 +469,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 非平台管理员访问平台角色（FORBIDDEN）
           content:
             application/json:
               schema:
