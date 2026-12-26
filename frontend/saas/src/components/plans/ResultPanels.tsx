@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CircleDollarSign,
@@ -10,7 +11,7 @@ import {
   Timer,
   Weight,
 } from 'lucide-react';
-import type { flightplanModels } from '@aerotally/api-client';
+import { listSigmets, type flightplanModels } from '@aerotally/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pill } from '@/components/StatusBadge';
 import {
@@ -658,6 +659,16 @@ export function AlternatesWeatherPanel({
   alternates: AlternateResult[];
   weather: WeatherBriefing;
 }): JSX.Element {
+  const sigmetsQuery = useQuery({
+    queryKey: ['weather', 'sigmets'],
+    queryFn: async () => {
+      const response = await listSigmets();
+      return response.data?.items ?? [];
+    },
+    staleTime: 60_000,
+  });
+  const sigmets = sigmetsQuery.data ?? [];
+
   return (
     <div className="grid w-full gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <Card>
@@ -708,7 +719,7 @@ export function AlternatesWeatherPanel({
         <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-3">
           <CardTitle className="flex items-center gap-2 text-sm">
             <CloudSun className="h-4 w-4 text-muted-foreground" aria-hidden />
-            气象与 NOTAM
+            气象、SIGMET 与 NOTAM
           </CardTitle>
           <div className="flex items-center gap-2">
             <Pill tone={weather.stale ? 'warning' : 'success'}>{weather.stale ? '过期' : '有效'}</Pill>
@@ -742,6 +753,40 @@ export function AlternatesWeatherPanel({
                   <p className="mt-1 break-words font-mono text-xs text-muted-foreground">
                     {item.raw}
                   </p>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              SIGMET
+            </p>
+            {sigmetsQuery.isLoading ? (
+              <p className="text-sm text-muted-foreground">SIGMET 加载中…</p>
+            ) : sigmetsQuery.isError ? (
+              <p className="text-sm text-destructive">SIGMET 加载失败，请稍后重试</p>
+            ) : sigmets.length === 0 ? (
+              <p className="text-sm text-muted-foreground">暂无有效 SIGMET</p>
+            ) : (
+              sigmets.map((sigmet, index) => (
+                <div
+                  key={`${sigmet.id}-${index}`}
+                  className="rounded-md border border-border/70 px-3 py-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold">{sigmet.id}</span>
+                    <span className="text-muted-foreground">
+                      {sigmet.fir} · {sigmet.phenomenon}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {formatUtc(sigmet.validFrom)} – {formatUtc(sigmet.validTo)}
+                    </span>
+                    <Pill tone={sigmet.stale ? 'warning' : 'success'}>
+                      {sigmet.stale ? '过期' : '有效'}
+                    </Pill>
+                    <span className="text-[11px] text-muted-foreground">{sigmet.source}</span>
+                  </div>
+                  <p className="mt-1 leading-relaxed text-muted-foreground">{sigmet.text}</p>
                 </div>
               ))
             )}
