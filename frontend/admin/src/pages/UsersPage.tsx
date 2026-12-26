@@ -88,6 +88,7 @@ export function UsersPage(): JSX.Element {
   const queryClient = useQueryClient();
   const me = useAuthStore((state) => state.me);
   const canManage = me?.permissions.includes('tenant:manage') ?? false;
+  const canViewPlatformRoles = canManage && (me?.user.platformAdmin ?? false);
   const currentUserId = me?.user.id ?? '';
 
   const [qInput, setQInput] = useState('');
@@ -134,7 +135,7 @@ export function UsersPage(): JSX.Element {
       const response = await listRoles({ scope: 'platform' });
       return response.data?.items ?? [];
     },
-    enabled: canManage,
+    enabled: canViewPlatformRoles,
   });
 
   const refresh = () => {
@@ -450,7 +451,7 @@ export function UsersPage(): JSX.Element {
           </Card>
         )}
 
-        {canManage ? (
+        {canViewPlatformRoles ? (
           <Card title="平台角色与权限" style={{ marginTop: 16 }}>
             {rolesQuery.error ? (
               <Banner
