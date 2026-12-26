@@ -11,7 +11,7 @@ servers:
   - url: /
 tags:
   - name: weather
-    description: 气象快照与风温剖面
+    description: 气象快照、SIGMET 与风温剖面
   - name: notams
     description: 航行通告查询
   - name: aero-info-internal
@@ -73,6 +73,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WeatherSnapshotResult'
+        '400':
+          description: 参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/weather/sigmets:
+    get:
+      tags: [weather]
+      operationId: listSigmets
+      summary: 有效 SIGMET 列表
+      description: |
+        返回指定 FIR（缺省返回默认 FIR 集合）在 `validAt` 时刻有效的 SIGMET。
+        当前由确定性 Mock provider 提供演示数据，不作为签派放行依据。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: fir
+          in: query
+          required: false
+          description: 飞行情报区代码（4 位大写字母）；缺省返回默认 FIR 集合
+          schema:
+            type: string
+            pattern: '^[A-Z]{4}$'
+            example: ZSHA
+        - name: validAt
+          in: query
+          required: false
+          description: 查询时刻（ISO 8601，缺省当前时间）
+          schema:
+            type: string
+            format: date-time
+            example: '2026-12-25T08:00:00Z'
+      responses:
+        '200':
+          description: SIGMET 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigmetListResult'
         '400':
           description: 参数校验失败
           content:
@@ -264,6 +310,55 @@ components:
         stale:
           type: boolean
           example: false
+    Sigmet:
+      type: object
+      required: [id, fir, phenomenon, validFrom, validTo, text, source, stale]
+      properties:
+        id:
+          type: string
+          example: DEMO-ZSHA-SIGMET-1
+        fir:
+          type: string
+          example: ZSHA
+        phenomenon:
+          type: string
+          description: 现象代码（如 TS、TURB、ICE、VA、TC）
+          example: TURB
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: string
+          format: date-time
+        text:
+          type: string
+          example: 'DEMO SIGMET ZSHA 1: MOD TURB FCST BETWEEN FL280 AND FL380. NOT FOR OPERATIONAL USE.'
+        source:
+          type: string
+          example: MOCK
+        stale:
+          type: boolean
+          example: false
+    SigmetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sigmet'
+    SigmetListResult:
+      type: object
+      required: [code, message, data, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SigmetList'
+        traceId:
+          type: string
     Notam:
       type: object
       required: [id, airportIcao, fir, classification, validFrom, validTo, text, source, stale]
