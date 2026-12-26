@@ -1,11 +1,34 @@
-export function formatUtc(value?: string | null): string {
+import { useCallback } from 'react';
+import { useTimeZoneMode, useTimeZoneStore, type TimeZoneMode } from '@/store/timezone';
+
+export function formatTimestamp(value: string | null | undefined, mode: TimeZoneMode): string {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (mode === 'LOCAL') {
+    const offsetMinutes = -date.getTimezoneOffset();
+    const sign = offsetMinutes >= 0 ? '+' : '-';
+    const absOffset = Math.abs(offsetMinutes);
+    const offset = `UTC${sign}${pad(Math.floor(absOffset / 60))}:${pad(absOffset % 60)}`;
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+      date.getHours(),
+    )}:${pad(date.getMinutes())} ${offset}`;
+  }
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(
     date.getUTCHours(),
   )}:${pad(date.getUTCMinutes())} UTC`;
+}
+
+/** Non-reactive formatter using the current stored preference. */
+export function formatUtc(value?: string | null): string {
+  return formatTimestamp(value, useTimeZoneStore.getState().mode);
+}
+
+/** Reactive formatter: components re-render when the UTC/local preference toggles. */
+export function useFormatUtc(): (value?: string | null) => string {
+  const mode = useTimeZoneMode();
+  return useCallback((value?: string | null) => formatTimestamp(value, mode), [mode]);
 }
 
 export function formatDateUtc(value?: string | null): string {

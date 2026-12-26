@@ -34,7 +34,7 @@ import {
 } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { resolveApiError } from '@/lib/api-error';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
 import { useAuthStore } from '@/store/auth';
 import {
   MAX_BATCH_ITEMS,
@@ -99,6 +99,7 @@ interface SubmitVariables {
 }
 
 export function BatchPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
   const queryClient = useQueryClient();
   const tenantCode = useAuthStore((state) => state.me?.tenant?.code ?? '');
   const [entries, setEntries] = useState<BatchJobEntry[]>(() => readBatchJobs(tenantCode));

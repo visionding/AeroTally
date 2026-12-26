@@ -35,7 +35,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { resolveApiError } from '@/lib/api-error';
-import { formatDateUtc, formatUtc } from '@/lib/format';
+import { formatDateUtc, useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 
@@ -92,6 +93,8 @@ function UsageStatusPill({ status }: { status: UsageRecord['status'] }): JSX.Ele
 }
 
 export function SubscriptionPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const defaultFrom = useMemo(() => firstDayOfMonthUtc(), []);
   const defaultTo = useMemo(() => todayUtc(), []);
   const [fromInput, setFromInput] = useState(defaultFrom);
@@ -522,7 +525,7 @@ export function SubscriptionPage(): JSX.Element {
                       <th className="px-4 py-2.5 font-medium">套餐</th>
                       <th className="px-4 py-2.5 text-right font-medium">金额</th>
                       <th className="px-4 py-2.5 font-medium">状态</th>
-                      <th className="px-4 py-2.5 font-medium">创建时间（UTC）</th>
+                      <th className="px-4 py-2.5 font-medium">创建时间（{tzLabel}）</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -663,7 +666,7 @@ export function SubscriptionPage(): JSX.Element {
                 <table className="w-full min-w-[760px] text-sm">
                   <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
                     <tr>
-                      <th className="px-4 py-2.5 font-medium">发生时间（UTC）</th>
+                      <th className="px-4 py-2.5 font-medium">发生时间（{tzLabel}）</th>
                       <th className="px-4 py-2.5 font-medium">动作</th>
                       <th className="px-4 py-2.5 font-medium">关联对象</th>
                       <th className="px-4 py-2.5 text-right font-medium">次数</th>

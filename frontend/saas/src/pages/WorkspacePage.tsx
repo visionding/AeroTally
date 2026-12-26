@@ -24,7 +24,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PlanStatusBadge } from '@/components/StatusBadge';
 import { resolveApiError } from '@/lib/api-error';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
@@ -36,6 +37,8 @@ function quotaTone(ratio: number): 'normal' | 'warning' | 'danger' {
 }
 
 export function WorkspacePage(): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const me = useAuthStore((state) => state.me);
   const canReadPlans = usePermission('flightplan:read');
   const canCreatePlan = usePermission('flightplan:create');
@@ -400,7 +403,7 @@ export function WorkspacePage(): JSX.Element {
                     <tr>
                       <th className="whitespace-nowrap px-5 py-2.5 font-medium">计划号</th>
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">航线</th>
-                      <th className="whitespace-nowrap px-4 py-2.5 font-medium">ETD（UTC）</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 font-medium">ETD（{tzLabel}）</th>
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">状态</th>
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">创建时间</th>
                       <th className="whitespace-nowrap px-5 py-2.5 text-right font-medium">操作</th>

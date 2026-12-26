@@ -26,9 +26,9 @@ import { cn } from '@/lib/utils';
 
 const ROUTE_PAGE_SIZE = 20;
 
-export function AirwaysPanel(): JSX.Element {
-  const [searchInput, setSearchInput] = useState('');
-  const [q, setQ] = useState('');
+export function AirwaysPanel({ initialQuery = '' }: { initialQuery?: string }): JSX.Element {
+  const [searchInput, setSearchInput] = useState(initialQuery);
+  const [q, setQ] = useState(initialQuery);
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -322,9 +322,9 @@ export function AirwaysPanel(): JSX.Element {
   );
 }
 
-export function WaypointsPanel(): JSX.Element {
-  const [searchInput, setSearchInput] = useState('');
-  const [q, setQ] = useState('');
+export function WaypointsPanel({ initialQuery = '' }: { initialQuery?: string }): JSX.Element {
+  const [searchInput, setSearchInput] = useState(initialQuery);
+  const [q, setQ] = useState(initialQuery);
   const [page, setPage] = useState(1);
 
   const waypointsQuery = useQuery({

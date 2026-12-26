@@ -38,7 +38,8 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { resolveApiError } from '@/lib/api-error';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 
@@ -62,6 +63,8 @@ function keyStatusLabel(status: ApiKey['status']): string {
 }
 
 export function DeveloperPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const canManage = usePermission('developer:manage');
   const queryClient = useQueryClient();
   const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
@@ -296,8 +299,8 @@ export function DeveloperPage(): JSX.Element {
                     <th className="whitespace-nowrap px-5 py-2.5 font-medium">名称</th>
                     <th className="whitespace-nowrap px-4 py-2.5 font-medium">前缀</th>
                     <th className="whitespace-nowrap px-4 py-2.5 font-medium">权限范围（scopes）</th>
-                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">过期时间（UTC）</th>
-                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">最近使用（UTC）</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">过期时间（{tzLabel}）</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">最近使用（{tzLabel}）</th>
                     <th className="whitespace-nowrap px-4 py-2.5 font-medium">状态</th>
                     <th className="whitespace-nowrap px-5 py-2.5 text-right font-medium">操作</th>
                   </tr>
@@ -434,7 +437,7 @@ export function DeveloperPage(): JSX.Element {
                     <th className="whitespace-nowrap px-5 py-2.5 font-medium">回调 URL</th>
                     <th className="whitespace-nowrap px-4 py-2.5 font-medium">订阅事件</th>
                     <th className="whitespace-nowrap px-4 py-2.5 font-medium">状态</th>
-                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">更新时间（UTC）</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">更新时间（{tzLabel}）</th>
                     <th className="whitespace-nowrap px-5 py-2.5 text-right font-medium">操作</th>
                   </tr>
                 </thead>

@@ -48,7 +48,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { extractApiError, resolveApiError } from '@/lib/api-error';
-import { formatKg, formatNm, formatUtc } from '@/lib/format';
+import { formatKg, formatNm, useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
 import { usePermission } from '@/lib/permissions';
 import { buildCompareHref } from '@/pages/compare-params';
@@ -69,10 +70,12 @@ function triggerActionLabel(action: string): string {
 }
 
 function InputParams({ plan }: { plan: flightplanModels.FlightPlanDetail }): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const input = plan.input;
   const rows: Array<{ label: string; value: string }> = [
     { label: '航路模式', value: input.routeMode === 'AIRWAY' ? '航路（AIRWAY）' : '大圆直飞（GREAT CIRCLE）' },
-    { label: 'ETD（UTC）', value: formatUtc(input.etdUtc) },
+    { label: `ETD（${tzLabel}）`, value: formatUtc(input.etdUtc) },
     { label: '机型 / 机号', value: `${input.aircraftType}${input.registration ? ` / ${input.registration}` : ''}` },
     { label: '业载', value: formatKg(input.payloadKg) },
     { label: '成本指数', value: String(input.costIndex) },
@@ -147,6 +150,7 @@ function EmptyResult({
 }
 
 export function PlanDetailPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();

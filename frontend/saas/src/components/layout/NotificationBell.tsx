@@ -8,12 +8,13 @@ import {
   readNotification,
   type Notification,
 } from '@aerotally/api-client';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const QUERY_KEY = ['notifications'] as const;
 
 export function NotificationBell(): JSX.Element {
+  const formatUtc = useFormatUtc();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const queryClient = useQueryClient();

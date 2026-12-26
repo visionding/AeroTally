@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
+  Clock,
   Code2,
   CreditCard,
   Database,
@@ -15,11 +16,13 @@ import {
   UserRound,
   Users,
 } from 'lucide-react';
+import { GlobalSearch } from '@/components/layout/GlobalSearch';
 import { NotificationBell } from '@/components/layout/NotificationBell';
 import { Button } from '@/components/ui/button';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
+import { useTimeZoneLabel, useTimeZoneStore } from '@/store/timezone';
 
 const PAGE_TITLES: Array<{ match: (pathname: string) => boolean; title: string }> = [
   { match: (pathname) => pathname === '/workspace', title: '工作台' },
@@ -45,6 +48,8 @@ export function AppShell(): JSX.Element {
   const navigate = useNavigate();
   const me = useAuthStore((state) => state.me);
   const signOut = useAuthStore((state) => state.signOut);
+  const toggleTimeZone = useTimeZoneStore((state) => state.toggle);
+  const tzLabel = useTimeZoneLabel();
   const [signingOut, setSigningOut] = useState(false);
   const canReadPlans = usePermission('flightplan:read');
   const canCreatePlan = usePermission('flightplan:create');
@@ -241,6 +246,17 @@ export function AppShell(): JSX.Element {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <GlobalSearch />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleTimeZone}
+              title="切换时间显示（UTC / 本地时间）"
+              aria-label={`切换时间显示，当前：${tzLabel}`}
+            >
+              <Clock className="h-4 w-4" aria-hidden />
+              {tzLabel}
+            </Button>
             <NotificationBell />
             {me?.tenant ? (
               <span className="hidden items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground lg:inline-flex">

@@ -37,7 +37,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { extractApiError, resolveApiError } from '@/lib/api-error';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
 import { usePermission } from '@/lib/permissions';
 import { buildCompareHref } from '@/pages/compare-params';
@@ -75,6 +76,8 @@ type ConfirmTarget =
   | { type: 'delete'; plan: flightplanModels.FlightPlanListItem };
 
 export function PlansPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -497,9 +500,9 @@ export function PlansPage(): JSX.Element {
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">计划号</th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">航线</th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">机型 / 机号</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">ETD（UTC）</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">ETD（{tzLabel}）</th>
                   <th className="whitespace-nowrap px-3 py-2.5 font-medium">状态</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">创建人 / 时间（UTC）</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">创建人 / 时间（{tzLabel}）</th>
                   <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">操作</th>
                 </tr>
               </thead>

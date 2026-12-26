@@ -21,7 +21,8 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { resolveApiError } from '@/lib/api-error';
-import { formatKg, formatMin, formatNm, formatNumber, formatUtc } from '@/lib/format';
+import { formatKg, formatMin, formatNm, formatNumber, useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { cn } from '@/lib/utils';
 import {
   parseCompareSearch,
@@ -253,6 +254,8 @@ function SideCard({
   label: string;
   tone: 'info' | 'neutral';
 }): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   return (
     <Card className="w-full">
       <CardContent className="space-y-3 p-4">
@@ -285,11 +288,11 @@ function SideCard({
             </dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">ETD（UTC）</dt>
+            <dt className="text-muted-foreground">ETD（{tzLabel}）</dt>
             <dd className="mt-0.5 tabular-nums font-medium">{formatUtc(side.etdUtc)}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">计算时间（UTC）</dt>
+            <dt className="text-muted-foreground">计算时间（{tzLabel}）</dt>
             <dd className="mt-0.5 tabular-nums font-medium">{formatUtc(side.calculatedAt)}</dd>
           </div>
           <div>

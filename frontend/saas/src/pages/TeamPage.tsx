@@ -39,7 +39,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { extractApiError, resolveApiError } from '@/lib/api-error';
-import { formatDateUtc, formatUtc } from '@/lib/format';
+import { formatDateUtc, useFormatUtc } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
@@ -60,6 +60,7 @@ const INVITATION_STATUS_META: Record<
 };
 
 export function TeamPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
   const me = useAuthStore((state) => state.me);
   const canManage = usePermission('team:manage');
   const queryClient = useQueryClient();
