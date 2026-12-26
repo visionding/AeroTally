@@ -236,7 +236,7 @@
   2. **4D 航迹**：航迹点表（seq、ident、phase、timeUtc、elapsedMin、altitudeFt、lat/lon）与简化剖面说明；旧快照缺失时显示空态。
   3. **ETOPS**：规则时间、单发改航速度、应急半径、最大改航距离/时间、是否超限、合格机场数、关键点（坐标/累计时间/最近机场/距离/时间）、距航路最近的合格机场表与演示免责说明；未启用时显示「未启用」空态。
   4. **燃油与重量**：燃油分解（taxi/trip/contingency/alternate/finalReserve/extra/tankering，takeoffFuelKg、landingFuelKg）+ 重量校验（dow/zfw/tow/lw 与 mtow/mlw/mzfw、cgPct、limitsOk、limitingFactor、maxPayloadKg）；超限红色高亮并展示建议。
-  5. **备降与气象**：备降场表（rank、icao、name、distanceNm、weatherOk、score、reason）+ 气象/NOTAM 摘要（METAR/TAF、SIGMET、NOTAM 列表可展开原文；展示 source/observedAt/stale）。
+  5. **备降与气象**：备降场表（rank、icao、name、distanceNm、weatherOk、score、reason）+ 气象/NOTAM 摘要（METAR/TAF、SIGMET、NOTAM 列表；展示 source/stale/有效期）。METAR/TAF/NOTAM 来自计算快照，SIGMET 由页面实时调用 `GET /api/v1/weather/sigmets` 获取当前有效通告（演示 Mock 数据，加载/错误/空态齐全）。
   6. **版本历史**：版本列表（version、calculatedAt、触发人、navdataCycle、weatherSnapshotAt）+ 查看指定版本（只读）+ 对比入口（P1）。
 - **OFP**：点击导出 → 打开 HTML 预览或下载 PDF（加载态、防重复点击）；内容含免责声明。
 - **空态/错误**：DRAFT 无 result → 各区块空态并提示先计算；404 统一为「计划不存在或无权访问」；请求失败重试。
@@ -550,7 +550,7 @@ stateDiagram-v2
 | `GET /api/v1/weather/metar/{icao}` | `navdata:read` | 详情/调试 | 最新 METAR（raw + parsed + stale 标记） |
 | `GET /api/v1/weather/taf/{icao}` | `navdata:read` | 详情/调试 | 最新 TAF |
 | `GET /api/v1/weather/winds` | `navdata:read` | 详情/调试 | 风温剖面（lat/lon/levels） |
-| `GET /api/v1/weather/sigmets` | `navdata:read` | 详情（P1） | SIGMET 列表（fir/validAt） |
+| `GET /api/v1/weather/sigmets` | `navdata:read` | 详情（P1，已实现） | 有效 SIGMET 列表（可选 fir/validAt；演示 Mock 数据） |
 | `GET /api/v1/notams` | `navdata:read` | 详情 | NOTAM 列表（airport/fir/from/to/page） |
 
 ### 6.4 飞行计划与机队（flightplan-service）
@@ -685,7 +685,7 @@ stateDiagram-v2
 | fuel | `taxiKg`、`tripKg`、`contingencyKg`、`alternateKg`、`finalReserveKg`、`extraKg`、`tankeringKg`、`takeoffFuelKg`、`landingFuelKg` | kg | 燃油分解 |
 | weight | `dowKg`、`zfwKg`、`towKg`、`lwKg`、`mtowKg`、`mlwKg`、`mzfwKg`、`cgPct`、`cgStatus`、`limitsOk`、`limitingFactor`、`maxPayloadKg` | kg / % / bool | P0 `cgPct` 为 null，`cgStatus=NOT_COMPUTED`。`limitingFactor`：`ZFW` / `MTOW` / `MLW` / `MAX_FUEL` / `RUNWAY` |
 | alternates[] | `rank`、`icao`、`name`、`distanceNm`、`weatherOk`、`score`、`reason` | — / NM / 0–1 | Top 备降场 |
-| weather | METAR/TAF 摘要、SIGMET、NOTAM 列表、`observedAt`、`stale` | — | 来自计算快照 |
+| weather | METAR/TAF 摘要、NOTAM 列表、`observedAt`、`stale` | — | 来自计算快照；SIGMET 由详情页实时调用 `GET /api/v1/weather/sigmets` 获取 |
 | warnings[] | `code`、`message`、`severity` | — | severity：`INFO` / `WARN` / `ERROR`；常含 `DEMO_DATA_NOT_FOR_DISPATCH` |
 | meta | `version`、`calculatedAt`、`navdataCycle`、`weatherSnapshotAt`、`stale` | — | 结果元信息 |
 

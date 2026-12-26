@@ -162,7 +162,7 @@ sequenceDiagram
 
 ### 3.1 集成边界
 
-- **aero-info-service 是唯一外部数据边界**（防腐层），内部按 `weather/`（METAR/TAF/风温/SIGMET）与 `notam/`（NOTAM）两个子模块隔离（包、同步任务、表、缓存 key、MQ 主题各自独立）。`WeatherProvider` / `NotamProvider` SPI + 适配器实现（Mock、AWC/NOAA、FAA NOTAM、商业源）；业务服务只调用 aero-info-service 的内部批量接口，不直接触达外网。
+- **aero-info-service 是唯一外部数据边界**（防腐层），内部按 `weather/`（METAR/TAF/风温/SIGMET）与 `notam/`（NOTAM）两个子模块隔离（包、同步任务、表、缓存 key、MQ 主题各自独立）。`WeatherProvider` / `SigmetProvider` / `NotamProvider` SPI + 适配器实现（Mock、AWC/NOAA、FAA NOTAM、商业源）；业务服务只调用 aero-info-service 的内部批量接口，不直接触达外网。
 - 归一化后的内部模型是唯一被计算引擎消费的形状；换供应商只改适配器。
 
 ### 3.2 同步方式与节奏
@@ -239,6 +239,7 @@ flowchart LR
 - **启动校验**：启用 `faa` 时缺少客户端凭据会启动失败；未知 provider 取值会启动失败，避免拼写错误静默退回 Mock。
 - **超时与限制**：`RestClient` + JDK `HttpClient`，连接/读取超时可通过 `*_CONNECT_TIMEOUT`/`*_READ_TIMEOUT` 配置；禁止重定向；FAA 分页默认最多 2 页、每页最多 50 条（受 `FAA_NOTAM_MAX_PAGES` 约束，硬上限 10 页）。
 - **风温限制**：NOAA AWC 的 `windtemp` 仅覆盖美国部分区域且已不提供全球点查询；启用 `noaa-awc` 后 `wind()` 仍委托给确定性 Mock，待后续接入 WAFS/网格 Provider 时替换。内部简报顶层 `source` 会合并展示子模块来源（如 `NOAA_AWC+FAA_NOTAM`）。
+- **SIGMET**：`GET /api/v1/weather/sigmets` 支持可选 `fir`（4 位大写字母）与 `validAt`（缺省当前整点），由 `SigmetProvider` 提供；当前仅有确定性 `MockSigmetProvider`（默认 FIR 集合 `ZSHA`/`ZBPE`/`ZGZU`，`validFrom = 整点 - 1h`、`validTo = 整点 + 6h`，source=`MOCK`，文本含 `DEMO SIGMET` 与 `NOT FOR OPERATIONAL USE`）。`noaa-awc` 适配器暂不覆盖 SIGMET，启用后仍返回 Mock 数据；每次查询以 dataset=`WEATHER` 写入 `sync_run`。
 - **合规与安全**：FAA 密钥只从环境/密钥管理注入，`FAA_NOTAM_BASE_URL` 必须使用 HTTPS（仅回环地址允许 HTTP 以便本地测试），且禁止重定向；日志只记录 HTTP 状态或异常类型，不记录凭据与请求体；外部数据可能延迟、缺失或受供应商条款约束，仍不得作为放行依据，生产接入前需确认数据许可、配额与告警流程。
 
 ---
@@ -337,7 +338,7 @@ flowchart LR
   - 降级：dashboard 对 CALC_STATS / SYNC_RUNS / AIRAC 分别标记，overview 对 CALC_STATS / AIRAC 标记，jobs/calc-tasks 返回 `degraded` 布尔；不因单个上游失败返回 500。
   - **API 用量**：`groupBy=TENANT|DAY`，from/to 缺省近 7 天、最大 366 天；P0 以 `audit_log` 记录数近似调用量（TENANT 分组按租户名汇总并 limit 100，平台事件 key=`system`；DAY 分组使用 H2 兼容的 `usage_day` 别名），非真实请求级计量。
 - **Admin 前端**：`DashboardPage` 接入 `GET /api/v1/admin/dashboard/summary`；新增 `/monitor` 页面与导航项（`monitor:read`），展示概览 KPI、服务健康、AIRAC 周期与计数、同步任务、计算任务筛选与失败列表、API 用量筛选，以及降级提示；MSW 提供对应 mock。
-- **测试**：`IamMonitorApiTest`（6 个集成测试）覆盖仪表盘聚合与 KPI、降级区块、401/403 与 `monitor:read` 权限、overview/services/jobs/calc-tasks/api-usage（含参数校验）、jobs/calc-tasks 降级；`FlightplanInternalApiTest` 覆盖快照/失败/P95 聚合与 traceId；`NavdataApiTest` 覆盖 ops cycle 鉴权与计数；`AeroInfoApiTest` 覆盖 sync-runs 鉴权、气象/NOTAM 拉取记录持久化与 limit；`SyncRunTrackerTest` 覆盖成功/失败写入、稳定错误码映射、保留期/行数上限清理与跨实例读取；`AeroInfoMigrationTest` 覆盖 H2 迁移建表。
+- **测试**：`IamMonitorApiTest`（6 个集成测试）覆盖仪表盘聚合与 KPI、降级区块、401/403 与 `monitor:read` 权限、overview/services/jobs/calc-tasks/api-usage（含参数校验）、jobs/calc-tasks 降级；`FlightplanInternalApiTest` 覆盖快照/失败/P95 聚合与 traceId；`NavdataApiTest` 覆盖 ops cycle 鉴权与计数；`AeroInfoApiTest` 覆盖 sync-runs 鉴权、气象/NOTAM 拉取记录持久化与 limit、SIGMET 列表鉴权/FIR 过滤/时间窗口与参数校验；`MockProvidersTest` 覆盖天气/NOTAM/SIGMET 的确定性输出；`SyncRunTrackerTest` 覆盖成功/失败写入、稳定错误码映射、保留期/行数上限清理与跨实例读取；`AeroInfoMigrationTest` 覆盖 H2 迁移建表。
 
 ### 4.11 航空基础数据管理与 AIRAC 导入发布（M4）
 
