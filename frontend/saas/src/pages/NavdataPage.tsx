@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   Building2,
   CalendarRange,
@@ -32,18 +33,42 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { resolveApiError } from '@/lib/api-error';
-import { formatDateUtc, formatNumber, formatUtc } from '@/lib/format';
+import { formatDateUtc, formatNumber, useFormatUtc } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type NavdataTab = 'airports' | 'airways' | 'waypoints' | 'aircraft' | 'fuel';
 const AIRPORT_PAGE_SIZE = 20;
+const NAVIDATA_TABS: NavdataTab[] = ['airports', 'airways', 'waypoints', 'aircraft', 'fuel'];
+
+function parseNavdataTab(raw: string | null): NavdataTab | null {
+  return NAVIDATA_TABS.includes(raw as NavdataTab) ? (raw as NavdataTab) : null;
+}
 
 export function NavdataPage(): JSX.Element {
-  const [tab, setTab] = useState<NavdataTab>('airports');
-  const [searchInput, setSearchInput] = useState('');
-  const [airportQ, setAirportQ] = useState('');
+  const formatUtc = useFormatUtc();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const initialTab = parseNavdataTab(searchParams.get('tab')) ?? 'airports';
+  const initialQuery = (searchParams.get('q') ?? '').trim().slice(0, 64);
+  const [tab, setTab] = useState<NavdataTab>(initialTab);
+  const [searchInput, setSearchInput] = useState(initialQuery);
+  const [airportQ, setAirportQ] = useState(initialTab === 'airports' ? initialQuery : '');
+  const [urlQuery, setUrlQuery] = useState(initialQuery);
   const [airportPage, setAirportPage] = useState(1);
   const [selectedIcao, setSelectedIcao] = useState<string | null>(null);
+
+  useEffect(() => {
+    const nextTab = parseNavdataTab(searchParams.get('tab'));
+    if (nextTab) setTab(nextTab);
+    const nextQuery = (searchParams.get('q') ?? '').trim().slice(0, 64);
+    if (nextQuery) {
+      setUrlQuery(nextQuery);
+      setSearchInput(nextQuery);
+      setAirportQ(nextQuery);
+      setAirportPage(1);
+      setSelectedIcao(null);
+    }
+  }, [location.key, searchParams]);
 
   const cycleQuery = useQuery({
     queryKey: ['navdata', 'cycle'],
@@ -489,9 +514,13 @@ export function NavdataPage(): JSX.Element {
           </div>
         ) : null}
 
-        {tab === 'airways' ? <AirwaysPanel /> : null}
+        {tab === 'airways' ? (
+          <AirwaysPanel key={`airways-${urlQuery}`} initialQuery={urlQuery} />
+        ) : null}
 
-        {tab === 'waypoints' ? <WaypointsPanel /> : null}
+        {tab === 'waypoints' ? (
+          <WaypointsPanel key={`waypoints-${urlQuery}`} initialQuery={urlQuery} />
+        ) : null}
 
         {tab === 'aircraft' ? <AircraftTypesPanel /> : null}
 

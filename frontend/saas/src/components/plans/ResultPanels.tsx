@@ -21,8 +21,9 @@ import {
   formatMin,
   formatNm,
   formatNumber,
-  formatUtc,
+  useFormatUtc,
 } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { cn } from '@/lib/utils';
 
 type ResultView = flightplanModels.CalculationResultView;
@@ -417,6 +418,8 @@ export function TrajectoryPanel({
 }: {
   trajectory: TrajectoryPoint[];
 }): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   if (trajectory.length === 0) {
     return (
       <Card className="w-full">
@@ -443,7 +446,7 @@ export function TrajectoryPanel({
                 <th className="px-4 py-2.5 font-medium">#</th>
                 <th className="px-4 py-2.5 font-medium">航迹点</th>
                 <th className="px-4 py-2.5 font-medium">阶段</th>
-                <th className="px-4 py-2.5 font-medium">时间（UTC）</th>
+                <th className="px-4 py-2.5 font-medium">时间（{tzLabel}）</th>
                 <th className="px-4 py-2.5 text-right font-medium">累计时间</th>
                 <th className="px-4 py-2.5 text-right font-medium">高度</th>
                 <th className="px-4 py-2.5 text-right font-medium">坐标（lat / lon）</th>
@@ -659,6 +662,7 @@ export function AlternatesWeatherPanel({
   alternates: AlternateResult[];
   weather: WeatherBriefing;
 }): JSX.Element {
+  const formatUtc = useFormatUtc();
   const sigmetsQuery = useQuery({
     queryKey: ['weather', 'sigmets'],
     queryFn: async () => {

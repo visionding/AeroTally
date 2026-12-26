@@ -28,7 +28,8 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { extractApiError, resolveApiError } from '@/lib/api-error';
-import { formatUtc } from '@/lib/format';
+import { useFormatUtc } from '@/lib/format';
+import { useTimeZoneLabel } from '@/store/timezone';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 
@@ -39,6 +40,8 @@ type DialogState =
   | { mode: 'edit'; aircraft: flightplanModels.FleetAircraft };
 
 export function FleetPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
+  const tzLabel = useTimeZoneLabel();
   const [tab, setTab] = useState<FleetTab>('fleet');
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<flightplanModels.FleetAircraft | null>(
@@ -207,7 +210,7 @@ export function FleetPage(): JSX.Element {
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">注册号</th>
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">机型</th>
                       <th className="whitespace-nowrap px-4 py-2.5 font-medium">状态</th>
-                      <th className="whitespace-nowrap px-4 py-2.5 font-medium">更新时间（UTC）</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 font-medium">更新时间（{tzLabel}）</th>
                       <th className="whitespace-nowrap px-4 py-2.5 text-right font-medium">操作</th>
                     </tr>
                   </thead>

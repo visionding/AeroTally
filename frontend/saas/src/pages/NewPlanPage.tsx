@@ -53,7 +53,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { extractApiError } from '@/lib/api-error';
-import { formatFt, formatKg, formatKt, formatMin, formatUtc, nextWholeHourUtc } from '@/lib/format';
+import { formatFt, formatKg, formatKt, formatMin, useFormatUtc, nextWholeHourUtc } from '@/lib/format';
 import { idempotencyHeaders, newIdempotencyKey } from '@/lib/idempotency';
 import { usePermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
@@ -186,6 +186,7 @@ function displayValue(value: unknown): string {
 }
 
 export function NewPlanPage(): JSX.Element {
+  const formatUtc = useFormatUtc();
   const { id: editId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
