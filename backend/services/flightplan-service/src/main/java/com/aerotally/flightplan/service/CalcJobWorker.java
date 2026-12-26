@@ -76,13 +76,13 @@ public class CalcJobWorker {
             calcJobMapper.markSucceeded(id, planId, plan.getId(), Instant.now(), elapsedMs(startedNanos));
         } catch (ApiException ex) {
             String message = truncate(ex.getMessage());
-            calcJobMapper.markFailed(id, ex.errorCode().code(), message, Instant.now(), elapsedMs(startedNanos));
             recordFailure(job, ex.errorCode().code(), message);
+            calcJobMapper.markFailed(id, ex.errorCode().code(), message, Instant.now(), elapsedMs(startedNanos));
         } catch (Exception ex) {
             log.warn("Calc job id={} failed unexpectedly: {}", jobId, ex.getClass().getSimpleName());
+            recordFailure(job, ErrorCode.INTERNAL_ERROR.code(), "服务内部错误");
             calcJobMapper.markFailed(id, ErrorCode.INTERNAL_ERROR.code(), "服务内部错误",
                     Instant.now(), elapsedMs(startedNanos));
-            recordFailure(job, ErrorCode.INTERNAL_ERROR.code(), "服务内部错误");
         }
     }
 
