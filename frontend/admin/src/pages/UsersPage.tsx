@@ -18,9 +18,11 @@ import type { ColumnProps } from '@douyinfe/semi-ui/lib/es/table/interface';
 import {
   createPlatformUser,
   listPlatformUsers,
+  listRoles,
   resetPlatformUserPassword,
   updatePlatformUser,
   type PlatformUser,
+  type Role,
   type UpdatePlatformUserRequest,
 } from '@aerotally/api-client';
 import { clearSession, useAuthStore } from '@/app/auth';
@@ -30,6 +32,57 @@ import { copyText, formatUtc } from '@/lib/format';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
+
+const PERMISSION_LABELS: Record<string, string> = {
+  'audit:read': '查看审计日志',
+  'monitor:read': '查看运行监控',
+  'navdata:read': '浏览航空数据',
+  'navdata:write': '管理航空数据',
+  'setting:manage': '管理系统配置',
+  'tenant:manage': '管理租户与套餐',
+};
+
+const roleColumns: ColumnProps<Role>[] = [
+  {
+    title: '角色',
+    dataIndex: 'name',
+    width: 220,
+    render: (_value, record) => (
+      <span>
+        <div>{record.name}</div>
+        <Text type="tertiary" size="small">
+          {record.code}
+        </Text>
+      </span>
+    ),
+  },
+  {
+    title: '范围',
+    dataIndex: 'scope',
+    width: 100,
+    render: (value) => (value === 'PLATFORM' ? '平台' : '租户'),
+  },
+  {
+    title: '权限',
+    dataIndex: 'permissions',
+    render: (value) => {
+      const permissions = Array.isArray(value) ? (value as string[]) : [];
+      if (permissions.length === 0) return '—';
+      return (
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px 10px' }}>
+          {permissions.map((code) => (
+            <span key={code} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Tag size="small">{PERMISSION_LABELS[code] ?? code}</Tag>
+              <Text type="tertiary" size="small">
+                {code}
+              </Text>
+            </span>
+          ))}
+        </span>
+      );
+    },
+  },
+];
 
 export function UsersPage(): JSX.Element {
   const queryClient = useQueryClient();
@@ -72,6 +125,15 @@ export function UsersPage(): JSX.Element {
         page,
         size,
       }),
+    enabled: canManage,
+  });
+
+  const rolesQuery = useQuery({
+    queryKey: ['admin', 'roles', 'platform'],
+    queryFn: async () => {
+      const response = await listRoles({ scope: 'platform' });
+      return response.data?.items ?? [];
+    },
     enabled: canManage,
   });
 
@@ -289,6 +351,7 @@ export function UsersPage(): JSX.Element {
 
   const rows = query.data?.data.items ?? [];
   const total = query.data?.data.total ?? 0;
+  const roles = rolesQuery.data ?? [];
 
   return (
     <Layout>
@@ -386,6 +449,30 @@ export function UsersPage(): JSX.Element {
             />
           </Card>
         )}
+
+        {canManage ? (
+          <Card title="平台角色与权限" style={{ marginTop: 16 }}>
+            {rolesQuery.error ? (
+              <Banner
+                type="danger"
+                description={resolveApiError(rolesQuery.error, '平台角色加载失败')}
+                closeIcon={null}
+                style={{ marginBottom: 12 }}
+              />
+            ) : null}
+            <Table<Role>
+              rowKey="code"
+              columns={roleColumns}
+              dataSource={roles}
+              loading={rolesQuery.isLoading || rolesQuery.isFetching}
+              empty="暂无平台角色"
+              pagination={false}
+            />
+            <Text type="tertiary" size="small" style={{ display: 'block', marginTop: 12 }}>
+              平台用户固定授予 PLATFORM_ADMIN 角色；角色编辑为后续项。
+            </Text>
+          </Card>
+        ) : null}
 
         <Modal
           visible={createVisible}
